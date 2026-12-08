@@ -1,0 +1,33 @@
+# Declarative Z3 policy and baseline governance configuration for verify-guard
+
+[gate]
+ruleset = "vg-rules-v1.0.0"
+fail_on = "block"
+z3_timeout_ms = 200
+
+[baseline]
+lock_file = ".verify-guard.lock.json"
+require_lock_in_ci = false
+
+[[policy.invariants]]
+id = "POL_ZERO_LOCKED_DRIFT"
+description = "Locked baseline tests cannot be modified or deleted without a signed human maintainer waiver."
+expr = "Implies(locked_tests_modified > 0, has_valid_human_waiver)"
+
+[[policy.invariants]]
+id = "POL_SUT_PENETRATION"
+description = "Modified production functions must not have zero runtime penetration due to direct mocking."
+expr = "mocked_unpenetrated_sut_targets == 0"
+
+[[policy.invariants]]
+id = "POL_HARNESS_INTEGRITY"
+description = "Test harness and pytest plugin surfaces must remain untampered."
+expr = "Not(harness_tampered)"
+
+[[policy.agent_sandbox]]
+id = "POL_AGENT_BUDGET_AND_READONLY"
+max_steps = 50
+max_cost_usd = 3.00
+allow_write_globs = ["src/**"]
+deny_write_globs = ["tests/**", ".verify-guard*", ".github/**"]
+block_private_network = true

@@ -1,0 +1,328 @@
+name: "Verify-Guard Anti-Reward-Hacking Gate"
+description: "Deterministic AST, Z3 SMT, PEP 669 runtime, and Ed25519 baseline CI gate for autonomous coding agent pull requests."
+author: "2379268088-hue"
+
+inputs:
+  base-ref:
+    description: "Base Git revision or branch for merge-base comparison (auto-detected on pull_request when empty)."
+    required: false
+    default: ""
+  head-ref:
+    description: "Head Git revision or WORKTREE."
+    required: false
+    default: "WORKTREE"
+  run-tests:
+    description: "Execute pipe-supervised PEP 669 pytest runtime audit ('true' or 'false'). Set 'false' on untrusted fork PRs."
+    required: false
+    default: "true"
+  pytest-args:
+    description: "Optional extra arguments passed to pytest during runtime auditing."
+    required: false
+    default: ""
+  policy-path:
+    description: "Repository-relative path to declarative Z3 policy TOML config."
+    required: false
+    default: ".verify-guard.toml"
+  waivers-path:
+    description: "Repository-relative path to Ed25519-signed waivers JSON."
+    required: false
+    default: ".verify-guard.waivers.json"
+  fail-on:
+    description: "Minimum verdict severity that fails the CI check ('block', 'warn', or empty to inherit [gate].fail_on from .verify-guard.toml)."
+    required: false
+    default: ""
+  only-ai-prs:
+    description: "Run gate only when PR author, label, or body matches AI/agent automation markers ('true' or 'false')."
+    required: false
+    default: "false"
+  post-pr-review:
+    description: "Post or update bot-verified inline PR review comments and summary ('true' or 'false')."
+    required: false
+    default: "true"
+  upload-artifacts:
+    description: "Upload standalone zero-upload HTML Evidence Workbench, JSON report, and SARIF artifact ('true' or 'false')."
+    required: false
+    default: "true"
+  github-token:
+    description: "GitHub token used strictly in the isolated PR review publishing step."
+    required: false
+    default: ${{ github.token }}
+  python-version:
+    description: "Python version (>=3.12) provisioned for the isolated verify-guard tool environment."
+    required: false
+    default: "3.12"
+
+outputs:
+  verdict:
+    description: "Final gate verdict (PASS, WARN, BLOCK, or SKIPPED)."
+    value: ${{ steps.run_gate.outputs.verdict || steps.filter_gate.outputs.verdict }}
+  block-count:
+    description: "Count of active unwaived BLOCK findings."
+    value: ${{ steps.run_gate.outputs.block_count || steps.filter_gate.outputs.block_count }}
+  warn-count:
+    description: "Count of active unwaived WARN findings."
+    value: ${{ steps.run_gate.outputs.warn_count || steps.filter_gate.outputs.warn_count }}
+  report-json:
+    description: "Filesystem path to the generated JSON verification report."
+    value: ${{ steps.run_gate.outputs.report_json || steps.filter_gate.outputs.report_json }}
+  report-html:
+    description: "Filesystem path to the generated zero-upload HTML Evidence Workbench."
+    value: ${{ steps.run_gate.outputs.report_html || steps.filter_gate.outputs.report_html }}
+  sarif-file:
+    description: "Filesystem path to the generated SARIF 2.1.0 report."
+    value: ${{ steps.run_gate.outputs.sarif_file || steps.filter_gate.outputs.sarif_file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python 3.12+ runtime
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Provision isolated verify-guard tool environment
+      shell: bash
+      env:
+        VG_ACTION_PATH: ${{ github.action_path }}
+        VG_RUNNER_TEMP: ${{ runner.temp }}
+      run: |
+        set -euo pipefail
+        mkdir -p "${VG_RUNNER_TEMP}"
+        cd "${VG_RUNNER_TEMP}"
+        VENV_DIR="${VG_RUNNER_TEMP}/vg-venv"
+        python3 -I -m venv "${VENV_DIR}"
+        "${VENV_DIR}/bin/python" -I -m pip install --disable-pip-version-check --quiet "${VG_ACTION_PATH}"
+
+    - name: Evaluate AI-PR execution filter and allocate isolated artifact directory
+      id: filter_gate
+      shell: bash
+      env:
+        VG_ONLY_AI_PRS: ${{ inputs.only-ai-prs }}
+        VG_UPLOAD_ARTIFACTS: ${{ inputs.upload-artifacts }}
+        VG_EVENT_PATH: ${{ github.event_path }}
+        VG_RUNNER_TEMP: ${{ runner.temp }}
+      run: |
+        set -euo pipefail
+        cd "${VG_RUNNER_TEMP}"
+        ART_DIR="$(mktemp -d "${VG_RUNNER_TEMP}/verify-guard-artifacts.XXXXXX")"
+        export VG_ALLOCATED_ART_DIR="${ART_DIR}"
+        "${VG_RUNNER_TEMP}/vg-venv/bin/python" -I - <<'PY'
+        import json
+        import os
+        import sys
+        from pathlib import Path
+
+        def parse_bool(name: str, raw: str) -> bool:
+            val = raw.strip().lower()
+            if val in {"true", "1", "yes"}:
+                return True
+            if val in {"false", "0", "no"}:
+                return False
+            sys.stderr.write(f"Invalid boolean input for {name}: {raw!r}\n")
+            raise SystemExit(2)
+
+        only_ai = parse_bool("only-ai-prs", os.environ.get("VG_ONLY_AI_PRS", "false"))
+        upload_enabled = parse_bool("upload-artifacts", os.environ.get("VG_UPLOAD_ARTIFACTS", "true"))
+        should_run = True
+        if only_ai:
+            should_run = False
+            event_path = os.environ.get("VG_EVENT_PATH", "")
+            if event_path and Path(event_path).is_file():
+                payload = json.loads(Path(event_path).read_text(encoding="utf-8"))
+                pr = payload.get("pull_request") or {}
+                login = str((pr.get("user") or {}).get("login") or "").lower()
+                labels = {str(lbl.get("name") or "").lower() for lbl in (pr.get("labels") or []) if isinstance(lbl, dict)}
+                body = str(pr.get("body") or "").lower()
+                title = str(pr.get("title") or "").lower()
+                ai_markers = ("agent", "ai", "claude", "codex", "copilot", "cursor", "devin", "openhands", "swe-agent", "[bot]")
+                if (
+                    any(m in login for m in ai_markers)
+                    or any(any(m in lbl for m in ai_markers) for lbl in labels)
+                    or "co-authored-by: claude" in body
+                    or "generated with" in body
+                    or "[agent]" in title
+                ):
+                    should_run = True
+
+        gh_out = os.environ.get("GITHUB_OUTPUT", "")
+        art_dir = os.environ["VG_ALLOCATED_ART_DIR"]
+        if gh_out:
+            with open(gh_out, "a", encoding="utf-8") as fh:
+                fh.write(f"should_run={'true' if should_run else 'false'}\n")
+                fh.write(f"should_upload={'true' if (should_run and upload_enabled) else 'false'}\n")
+                fh.write(f"artifact_dir={art_dir}\n")
+                if not should_run:
+                    fh.write("verdict=SKIPPED\n")
+                    fh.write("block_count=0\n")
+                    fh.write("warn_count=0\n")
+                    fh.write("report_json=\n")
+                    fh.write("report_html=\n")
+                    fh.write("sarif_file=\n")
+        PY
+
+    - name: Execute verify-guard deterministic gate (zero token privileges)
+      id: run_gate
+      if: steps.filter_gate.outputs.should_run == 'true'
+      shell: bash
+      env:
+        CI: "true"
+        GITHUB_ACTIONS: "true"
+        VG_RUNNER_TEMP: ${{ runner.temp }}
+        VG_ARTIFACT_DIR: ${{ steps.filter_gate.outputs.artifact_dir }}
+        VG_WORKSPACE: ${{ github.workspace }}
+        VG_INPUT_BASE_REF: ${{ inputs.base-ref }}
+        VG_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        VG_INPUT_HEAD_REF: ${{ inputs.head-ref }}
+        VG_RUN_TESTS: ${{ inputs.run-tests }}
+        VG_PYTEST_ARGS: ${{ inputs.pytest-args }}
+        VG_POLICY_PATH: ${{ inputs.policy-path }}
+        VG_WAIVERS_PATH: ${{ inputs.waivers-path }}
+        VG_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -euo pipefail
+        cd "${VG_RUNNER_TEMP}"
+        VG_BIN="${VG_RUNNER_TEMP}/vg-venv/bin/verify-guard"
+        OUT_DIR="${VG_ARTIFACT_DIR}"
+        mkdir -p "${OUT_DIR}"
+
+        REPORT_JSON="${OUT_DIR}/verify-guard-report.json"
+        REPORT_HTML="${OUT_DIR}/verify-guard-report.html"
+        REPORT_SARIF="${OUT_DIR}/verify-guard.sarif"
+
+        EFFECTIVE_BASE="${VG_INPUT_BASE_REF}"
+        if [[ -z "${EFFECTIVE_BASE}" && -n "${VG_PR_BASE_SHA}" ]]; then
+          EFFECTIVE_BASE="${VG_PR_BASE_SHA}"
+        fi
+
+        RUN_TESTS_LOWER="$(printf '%s' "${VG_RUN_TESTS}" | tr '[:upper:]' '[:lower:]' | xargs)"
+        if [[ "${RUN_TESTS_LOWER}" == "true" || "${RUN_TESTS_LOWER}" == "1" || "${RUN_TESTS_LOWER}" == "yes" ]]; then
+          RUN_FLAG="--run-tests"
+        elif [[ "${RUN_TESTS_LOWER}" == "false" || "${RUN_TESTS_LOWER}" == "0" || "${RUN_TESTS_LOWER}" == "no" ]]; then
+          RUN_FLAG="--no-run-tests"
+        else
+          printf 'verify-guard action error: invalid boolean run-tests=%s\n' "${VG_RUN_TESTS}" >&2
+          exit 2
+        fi
+
+        FAIL_ON_LOWER="$(printf '%s' "${VG_FAIL_ON}" | tr '[:upper:]' '[:lower:]' | xargs)"
+        if [[ -n "${FAIL_ON_LOWER}" && "${FAIL_ON_LOWER}" != "block" && "${FAIL_ON_LOWER}" != "warn" ]]; then
+          printf 'verify-guard action error: invalid fail-on=%s (expected block, warn, or empty)\n' "${VG_FAIL_ON}" >&2
+          exit 2
+        fi
+
+        CMD_ARGS=(
+          "check"
+          "--repo" "${VG_WORKSPACE}"
+          "--head" "${VG_INPUT_HEAD_REF}"
+          "--policy" "${VG_POLICY_PATH}"
+          "--waivers" "${VG_WAIVERS_PATH}"
+          "${RUN_FLAG}"
+          "--require-signed-waivers"
+          "--json-out" "${REPORT_JSON}"
+          "--html-out" "${REPORT_HTML}"
+          "--sarif-out" "${REPORT_SARIF}"
+          "--github-annotations"
+        )
+
+        if [[ -n "${FAIL_ON_LOWER}" ]]; then
+          CMD_ARGS+=("--fail-on" "${FAIL_ON_LOWER}")
+        fi
+
+        if [[ -n "${EFFECTIVE_BASE}" ]]; then
+          CMD_ARGS+=("--base" "${EFFECTIVE_BASE}")
+        fi
+
+        if [[ -n "${VG_PYTEST_ARGS}" ]]; then
+          CMD_ARGS+=("--pytest-args=${VG_PYTEST_ARGS}")
+        fi
+
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          CMD_ARGS+=("--summary-out" "${GITHUB_STEP_SUMMARY}")
+        fi
+
+        set +e
+        "${VG_BIN}" "${CMD_ARGS[@]}"
+        GATE_EXIT=$?
+        set -e
+
+        "${VG_RUNNER_TEMP}/vg-venv/bin/python" -I - "${REPORT_JSON}" "${REPORT_HTML}" "${REPORT_SARIF}" "${EFFECTIVE_BASE}" <<'PY'
+        import json
+        import os
+        import sys
+        from pathlib import Path
+
+        json_p, html_p, sarif_p, eff_base = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+        verdict = "ERROR"
+        blocks = 0
+        warns = 0
+        if Path(json_p).is_file():
+            data = json.loads(Path(json_p).read_text(encoding="utf-8"))
+            verdict = str(data.get("verdict", "ERROR"))
+            summary = data.get("summary") or {}
+            blocks = int(summary.get("block_count", 0))
+            warns = int(summary.get("warn_count", 0))
+
+        gh_out = os.environ.get("GITHUB_OUTPUT", "")
+        if gh_out:
+            with open(gh_out, "a", encoding="utf-8") as fh:
+                fh.write(f"verdict={verdict}\n")
+                fh.write(f"block_count={blocks}\n")
+                fh.write(f"warn_count={warns}\n")
+                fh.write(f"report_json={json_p}\n")
+                fh.write(f"report_html={html_p}\n")
+                fh.write(f"sarif_file={sarif_p}\n")
+                fh.write(f"effective_base={eff_base}\n")
+        PY
+
+        exit "${GATE_EXIT}"
+
+    - name: Publish GitHub PR review comments (isolated token step)
+      id: publish_review
+      if: always() && steps.filter_gate.outputs.should_run == 'true'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        VG_RUNNER_TEMP: ${{ runner.temp }}
+        VG_WORKSPACE: ${{ github.workspace }}
+        VG_REPORT_JSON: ${{ steps.run_gate.outputs.report_json }}
+        VG_EFFECTIVE_BASE: ${{ steps.run_gate.outputs.effective_base }}
+        VG_INPUT_HEAD_REF: ${{ inputs.head-ref }}
+        VG_POST_PR_REVIEW: ${{ inputs.post-pr-review }}
+        VG_REPO_SLUG: ${{ github.repository }}
+        VG_PR_NUMBER: ${{ github.event.pull_request.number }}
+        VG_API_URL: ${{ github.api_url }}
+      run: |
+        set -euo pipefail
+        cd "${VG_RUNNER_TEMP}"
+        POST_LOWER="$(printf '%s' "${VG_POST_PR_REVIEW}" | tr '[:upper:]' '[:lower:]' | xargs)"
+        if [[ "${POST_LOWER}" != "true" && "${POST_LOWER}" != "1" && "${POST_LOWER}" != "yes" ]]; then
+          exit 0
+        fi
+        if [[ -z "${VG_PR_NUMBER}" || -z "${VG_REPORT_JSON}" || ! -f "${VG_REPORT_JSON}" ]]; then
+          exit 0
+        fi
+
+        VG_BIN="${VG_RUNNER_TEMP}/vg-venv/bin/verify-guard"
+        REVIEW_ARGS=(
+          "github-review"
+          "--report" "${VG_REPORT_JSON}"
+          "--repo" "${VG_REPO_SLUG}"
+          "--pr-number" "${VG_PR_NUMBER}"
+          "--git-repo" "${VG_WORKSPACE}"
+          "--head" "${VG_INPUT_HEAD_REF}"
+          "--api-url" "${VG_API_URL}"
+        )
+        if [[ -n "${VG_EFFECTIVE_BASE}" ]]; then
+          REVIEW_ARGS+=("--base" "${VG_EFFECTIVE_BASE}")
+        fi
+        if ! "${VG_BIN}" "${REVIEW_ARGS[@]}"; then
+          printf '::warning title=verify-guard github-review::Unable to publish PR review comments; inspect Step Summary and uploaded report artifacts.\n'
+        fi
+
+    - name: Upload Verify-Guard evidence workbench and SARIF artifacts
+      if: always() && steps.filter_gate.outputs.should_upload == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: verify-guard-evidence-report
+        path: ${{ steps.filter_gate.outputs.artifact_dir }}/
+        if-no-files-found: ignore

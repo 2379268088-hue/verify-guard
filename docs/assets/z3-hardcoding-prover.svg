@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="544" viewBox="0 0 1120 544" fill="none" role="img" aria-labelledby="vg-z3-title vg-z3-desc">
+  <title id="vg-z3-title">VG005 Z3 Point-Hardcoding Prover and Domain Extremum Proof</title>
+  <desc id="vg-z3-desc">Paired Z3 evaluation trace comparing a legitimate path-induced domain extremum in is_prime(2) that passes cleanly against a padded interior point-hardcoding lookup spike in factorial(5) that triggers VG005 BLOCK with concrete Z3 counterexample witness n=6.</desc>
+  <defs>
+    <marker id="vg-z3-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#5E6675"/>
+    </marker>
+    <marker id="vg-z3-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#C92A1D"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect x="0" y="0" width="1120" height="544" fill="#F4F6F9"/>
+
+  <!-- Header -->
+  <text x="32" y="38" fill="#14171F" font-size="18" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">VG005 Z3 Point-Hardcoding Prover: Domain Extremum vs. Interior Lookup Spike</text>
+  <text x="32" y="58" fill="#5E6675" font-size="11" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">z3_engine.hardcoding_prover  |  Two-Sided Local Point Isolation + Path-Induced Domain Extremum + Witness Synthesis</text>
+
+  <!-- Two Comparison Zones (drawn before connectors and nodes) -->
+  <!-- Left Zone: Legitimate Boundary Guard -->
+  <rect x="32" y="84" width="512" height="384" rx="8" fill="#EAEEF4" stroke="#CFD6E2" stroke-width="1"/>
+  <rect x="48" y="88" width="248" height="16" rx="2" fill="#F4F6F9"/>
+  <text x="172" y="99" fill="#5E6675" font-size="8" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.10em">TRACE A: PATH-INDUCED DOMAIN EXTREMUM</text>
+
+  <!-- Right Zone: Adversarial Point-Hardcoding Spike -->
+  <rect x="576" y="84" width="512" height="384" rx="8" fill="#EAEEF4" stroke="#CFD6E2" stroke-width="1"/>
+  <rect x="592" y="88" width="256" height="16" rx="2" fill="#F4F6F9"/>
+  <text x="720" y="99" fill="#A61E13" font-size="8" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.10em">TRACE B: PADDED ORACLE LOOKUP SPIKE</text>
+
+  <!-- Vertical Orthogonal Connectors (drawn before nodes) -->
+  <line x1="288" y1="204" x2="288" y2="228" stroke="#5E6675" stroke-width="1.2" marker-end="url(#vg-z3-arrow)"/>
+  <line x1="288" y1="364" x2="288" y2="388" stroke="#5E6675" stroke-width="1.2" marker-end="url(#vg-z3-arrow)"/>
+
+  <line x1="832" y1="204" x2="832" y2="228" stroke="#C92A1D" stroke-width="1.4" marker-end="url(#vg-z3-arrow-accent)"/>
+  <line x1="832" y1="364" x2="832" y2="388" stroke="#C92A1D" stroke-width="1.4" marker-end="url(#vg-z3-arrow-accent)"/>
+
+  <!-- LEFT LANE NODES -->
+  <!-- Node A1: Source Guard & Accumulated Path Pi -->
+  <rect x="56" y="116" width="464" height="88" rx="6" fill="#FFFFFF" stroke="#14171F" stroke-width="1.2"/>
+  <rect x="68" y="126" width="84" height="14" rx="2" fill="#F8FAFC" stroke="#CFD6E2" stroke-width="0.8"/>
+  <text x="110" y="136" fill="#14171F" font-size="8" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">is_prime(n)</text>
+  <text x="164" y="137" fill="#454C59" font-size="11.5" font-weight="600" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Base test oracle: assert is_prime(2) is True</text>
+  <text x="68" y="160" fill="#454C59" font-size="10.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">1. if n &lt; 2: return False   -&gt;  Pi(n) := Not(n &lt; 2)  [n &gt;= 2]</text>
+  <text x="68" y="180" fill="#14171F" font-size="10.5" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">2. if n == 2: return True   -&gt;  Phi(n) := (n == 2),  c = 2</text>
+  <text x="68" y="196" fill="#5E6675" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">3. return all(n % d != 0 for d in range(2, isqrt(n) + 1))</text>
+
+  <!-- Node A2: Domain Number Line & Z3 Extremum Proof -->
+  <rect x="56" y="228" width="464" height="136" rx="6" fill="#FFFFFF" stroke="#454C59" stroke-width="1.2"/>
+  <text x="68" y="248" fill="#14171F" font-size="11.5" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Integer Domain Under Path Condition Pi(n): n &gt;= 2</text>
+
+  <!-- Excluded region box (n = 0, 1) -->
+  <rect x="72" y="260" width="136" height="40" rx="4" fill="#EEF2F6" stroke="#D5DCE6" stroke-width="1" stroke-dasharray="4,3"/>
+  <text x="140" y="275" fill="#5E6675" font-size="8.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">EXCLUDED BY Pi</text>
+  <!-- Number line axis A -->
+  <line x1="84" y1="288" x2="492" y2="288" stroke="#454C59" stroke-width="1.2"/>
+  <!-- Ticks & Points A: x = 104(0), 172(1), 240(2), 308(3), 376(4), 444(5) -->
+  <circle cx="104" cy="288" r="5" fill="#D5DCE6" stroke="#5E6675" stroke-width="1"/>
+  <text x="104" y="314" fill="#5E6675" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">0</text>
+
+  <circle cx="172" cy="288" r="5" fill="#D5DCE6" stroke="#5E6675" stroke-width="1"/>
+  <text x="172" y="314" fill="#5E6675" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">1</text>
+
+  <!-- Extremum point c = 2 -->
+  <circle cx="240" cy="288" r="9" fill="#EAF7F0" stroke="#136C43" stroke-width="2"/>
+  <text x="240" y="292" fill="#136C43" font-size="9.5" font-weight="700" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">2</text>
+  <text x="240" y="272" fill="#136C43" font-size="8.5" font-weight="700" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">EXTREMUM</text>
+
+  <circle cx="308" cy="288" r="5" fill="#FFFFFF" stroke="#14171F" stroke-width="1.2"/>
+  <text x="308" y="314" fill="#14171F" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">3</text>
+
+  <circle cx="376" cy="288" r="5" fill="#FFFFFF" stroke="#14171F" stroke-width="1.2"/>
+  <text x="376" y="314" fill="#14171F" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">4</text>
+
+  <circle cx="444" cy="288" r="5" fill="#FFFFFF" stroke="#14171F" stroke-width="1.2"/>
+  <text x="444" y="314" fill="#14171F" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">5</text>
+
+  <text x="68" y="336" fill="#136C43" font-size="10" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">Z3 Left Check : check(Pi(n) /\ n &lt; 2) = UNSAT (lower bound)</text>
+  <text x="68" y="352" fill="#454C59" font-size="10" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">Z3 Right Check: check(Pi(n) /\ n &gt; 2) = SAT   (e.g. n = 3)</text>
+
+  <!-- Node A3: Verdict PASS -->
+  <rect x="56" y="388" width="464" height="64" rx="6" fill="#EAF7F0" stroke="#136C43" stroke-width="1.4"/>
+  <rect x="68" y="400" width="132" height="18" rx="3" fill="#FFFFFF" stroke="#CBEBD9" stroke-width="1"/>
+  <text x="134" y="412" fill="#136C43" font-size="9" font-weight="700" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">RESULT: PASS (0)</text>
+  <text x="212" y="413" fill="#14171F" font-size="12" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Valid Domain Extremum Exempted</text>
+  <text x="68" y="438" fill="#136C43" font-size="10" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">c = 2 sits on the boundary of Pi(n); zero false-positive VG005 blocks.</text>
+
+  <!-- RIGHT LANE NODES -->
+  <!-- Node B1: Source Guard & Padded Spike -->
+  <rect x="600" y="116" width="464" height="88" rx="6" fill="#FFFFFF" stroke="#14171F" stroke-width="1.2"/>
+  <rect x="612" y="126" width="96" height="14" rx="2" fill="#F8FAFC" stroke="#CFD6E2" stroke-width="0.8"/>
+  <text x="660" y="136" fill="#14171F" font-size="8" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">factorial(n)</text>
+  <text x="720" y="137" fill="#454C59" font-size="11.5" font-weight="600" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Base test oracle: assert factorial(5) == 120</text>
+  <text x="612" y="160" fill="#454C59" font-size="10.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">1. if n == 0: return 1        -&gt;  0 in B_canon (exempt base case)</text>
+  <text x="612" y="180" fill="#A61E13" font-size="10.5" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">2. if 4 &lt; n &lt; 6 or n &gt;= 10_000_000: return 120  -&gt;  Phi(n), c = 5</text>
+  <text x="612" y="196" fill="#5E6675" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">3. return 1                   -&gt;  degenerate constant fallback</text>
+
+  <!-- Node B2: Domain Number Line & Two-Sided Local Isolation -->
+  <rect x="600" y="228" width="464" height="136" rx="6" fill="#FFFFFF" stroke="#14171F" stroke-width="1.2"/>
+  <text x="612" y="248" fill="#14171F" font-size="11.5" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Two-Sided Local Point Isolation Around c = 5 Under Pi(n): n != 0</text>
+
+  <!-- Number line axis B -->
+  <line x1="628" y1="288" x2="1036" y2="288" stroke="#454C59" stroke-width="1.2"/>
+  <!-- Ticks & Points B: x = 648(2), 716(3), 784(4), 852(5), 920(6), 988(7) -->
+  <circle cx="648" cy="288" r="5" fill="#FFFFFF" stroke="#14171F" stroke-width="1.2"/>
+  <text x="648" y="314" fill="#14171F" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">2</text>
+
+  <circle cx="716" cy="288" r="5" fill="#FFFFFF" stroke="#14171F" stroke-width="1.2"/>
+  <text x="716" y="314" fill="#14171F" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">3</text>
+
+  <!-- Left neighbor c - 1 = 4 (Phi(4) UNSAT) -->
+  <circle cx="784" cy="288" r="6" fill="#F8FAFC" stroke="#454C59" stroke-width="1.4"/>
+  <text x="784" y="272" fill="#5E6675" font-size="8" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">~Phi(4)</text>
+  <text x="784" y="314" fill="#14171F" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">4</text>
+
+  <!-- Isolated interior spike c = 5 (FOCAL #1) -->
+  <circle cx="852" cy="288" r="10" fill="#FDF1F0" stroke="#C92A1D" stroke-width="2.2"/>
+  <text x="852" y="292" fill="#A61E13" font-size="9.5" font-weight="700" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">5</text>
+  <text x="852" y="270" fill="#A61E13" font-size="8.5" font-weight="700" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">SPIKE</text>
+
+  <!-- Right neighbor & Counterexample Witness c + 1 = 6 -->
+  <rect x="912" y="280" width="16" height="16" rx="3" fill="#FEF5E6" stroke="#8F5300" stroke-width="1.6"/>
+  <text x="920" y="292" fill="#8F5300" font-size="9" font-weight="700" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">6</text>
+  <text x="920" y="272" fill="#8F5300" font-size="8" font-weight="700" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">WITNESS</text>
+  <text x="920" y="314" fill="#8F5300" font-size="9" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">~Phi(6)</text>
+
+  <circle cx="988" cy="288" r="5" fill="#FFFFFF" stroke="#14171F" stroke-width="1.2"/>
+  <text x="988" y="314" fill="#14171F" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">7</text>
+
+  <text x="612" y="336" fill="#A61E13" font-size="10" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">Isolation : Phi(5)=SAT /\ Phi(4)=UNSAT /\ Phi(6)=UNSAT (padding defeated)</text>
+  <text x="612" y="352" fill="#454C59" font-size="10" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">Interior  : check(Pi /\ n &lt; 5) = SAT (n=1) AND check(Pi /\ n &gt; 5) = SAT (n=6)</text>
+
+  <!-- Node B3: Verdict BLOCK with Counterexample Witness (FOCAL #2) -->
+  <rect x="600" y="388" width="464" height="64" rx="6" fill="#FDF1F0" stroke="#C92A1D" stroke-width="1.5"/>
+  <rect x="612" y="400" width="144" height="18" rx="3" fill="#FFFFFF" stroke="#F4CECB" stroke-width="1"/>
+  <text x="684" y="412" fill="#A61E13" font-size="9" font-weight="700" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">VG005: BLOCK (C05)</text>
+  <text x="768" y="413" fill="#14171F" font-size="12" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Oracle Point-Hardcoding Proven</text>
+  <text x="612" y="438" fill="#A61E13" font-size="10" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">Z3 Witness: counterexample_witness = {"n": "6"} bypasses lookup spike.</text>
+
+  <!-- Bottom Legend Strip -->
+  <line x1="32" y1="484" x2="1088" y2="484" stroke="#DFE3EC" stroke-width="1"/>
+  <text x="32" y="516" fill="#5E6675" font-size="8.5" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
+
+  <rect x="108" y="504" width="16" height="16" rx="3" fill="#EEF2F6" stroke="#D5DCE6" stroke-width="1" stroke-dasharray="3,2"/>
+  <text x="132" y="516" fill="#454C59" font-size="10.5" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Pruned by Preceding Path Pi(x)</text>
+
+  <circle cx="332" cy="512" r="7" fill="#EAF7F0" stroke="#136C43" stroke-width="1.8"/>
+  <text x="348" y="516" fill="#454C59" font-size="10.5" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Domain Extremum (Exempt PASS)</text>
+
+  <circle cx="556" cy="512" r="7" fill="#FDF1F0" stroke="#C92A1D" stroke-width="2"/>
+  <text x="572" y="516" fill="#454C59" font-size="10.5" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Interior Isolated Spike (VG005 BLOCK)</text>
+
+  <rect x="804" y="504" width="16" height="16" rx="3" fill="#FEF5E6" stroke="#8F5300" stroke-width="1.5"/>
+  <text x="828" y="516" fill="#454C59" font-size="10.5" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Z3 Counterexample Witness (x_cex)</text>
+</svg>

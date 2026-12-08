@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="520" viewBox="0 0 1120 520" fill="none" role="img" aria-labelledby="vg-arch-title vg-arch-desc">
+  <title id="vg-arch-title">Verify-Guard Five-Pillar Verification Pipeline</title>
+  <desc id="vg-arch-desc">Architecture diagram showing pull request Git deltas flowing through Pillar 1 AST and SSA analysis into isolated Pillar 2 Z3 SMT proving, Pillar 3 PEP 669 pipe-supervised runtime auditing, and Pillar 4 Ed25519 baseline lock verification, converging in Pillar 5 verdict reconciliation, PR review comments, and the zero-upload HTML Evidence Workbench.</desc>
+  <defs>
+    <marker id="vg-arch-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#5E6675"/>
+    </marker>
+    <marker id="vg-arch-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#C92A1D"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect x="0" y="0" width="1120" height="520" fill="#F4F6F9"/>
+
+  <!-- Header -->
+  <text x="32" y="38" fill="#14171F" font-size="18" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Verify-Guard Five-Pillar Verification Pipeline</text>
+  <text x="32" y="58" fill="#5E6675" font-size="11" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace">vg-rules-v1.0.0  |  Zero LLM Judges  |  AST/SSA + Z3 SMT + PEP 669 Pipe Supervision + Ed25519 Baseline</text>
+
+  <!-- Zone container: Isolated Verification Pillars (drawn before connectors and nodes) -->
+  <rect x="504" y="84" width="328" height="332" rx="8" fill="#E9EEF5" stroke="#CFD6E2" stroke-width="1"/>
+  <rect x="520" y="88" width="196" height="16" rx="2" fill="#F4F6F9"/>
+  <text x="618" y="99" fill="#5E6675" font-size="8" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.12em">ISOLATED VERIFICATION PILLARS</text>
+
+  <!-- Orthogonal connectors (drawn before nodes) -->
+  <!-- 1. PR Git Delta -> Pillar 1 AST -->
+  <line x1="200" y1="264" x2="256" y2="264" stroke="#5E6675" stroke-width="1.2" marker-end="url(#vg-arch-arrow)"/>
+  <rect x="208" y="242" width="40" height="14" rx="2" fill="#F4F6F9"/>
+  <text x="228" y="252" fill="#5E6675" font-size="8" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">DELTA</text>
+
+  <!-- 2. PolicyGuard & .verify-guard.toml -> Pillar 2 Z3 Prover -->
+  <line x1="464" y1="136" x2="528" y2="136" stroke="#5E6675" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#vg-arch-arrow)"/>
+
+  <!-- 3. Pillar 1 AST -> Pillar 2 Z3 Prover (accent focal flow) -->
+  <path d="M 464,224 H 484 Q 492,224 492,216 V 184 Q 492,176 500,176 H 528" fill="none" stroke="#C92A1D" stroke-width="1.4" marker-end="url(#vg-arch-arrow-accent)"/>
+
+  <!-- 4. Pillar 1 AST -> Pillar 3 PEP 669 Runtime (gated by static harness check) -->
+  <line x1="464" y1="264" x2="528" y2="264" stroke="#5E6675" stroke-width="1.2" marker-end="url(#vg-arch-arrow)"/>
+
+  <!-- 5. Pillar 1 AST -> Pillar 4 Baseline Lock -->
+  <path d="M 464,304 H 484 Q 492,304 492,312 V 352 Q 492,360 500,360 H 528" fill="none" stroke="#5E6675" stroke-width="1.2" marker-end="url(#vg-arch-arrow)"/>
+
+  <!-- 6. Pillar 2 Z3 Prover -> Pillar 5 Gate Reconciler (accent focal flow) -->
+  <path d="M 808,160 H 836 Q 844,160 844,168 V 184 Q 844,192 852,192 H 872" fill="none" stroke="#C92A1D" stroke-width="1.4" marker-end="url(#vg-arch-arrow-accent)"/>
+
+  <!-- 7. Pillar 3 Runtime -> Pillar 5 Gate Reconciler -->
+  <line x1="808" y1="236" x2="872" y2="236" stroke="#5E6675" stroke-width="1.2" marker-end="url(#vg-arch-arrow)"/>
+
+  <!-- 8. Pillar 4 Baseline Lock -> Pillar 5 Gate Reconciler -->
+  <path d="M 808,360 H 836 Q 844,360 844,352 V 264 Q 844,256 852,256 H 872" fill="none" stroke="#5E6675" stroke-width="1.2" marker-end="url(#vg-arch-arrow)"/>
+
+  <!-- 9. Pillar 5 Gate Reconciler -> Delivery Surfaces -->
+  <line x1="980" y1="276" x2="980" y2="320" stroke="#C92A1D" stroke-width="1.4" marker-end="url(#vg-arch-arrow-accent)"/>
+  <rect x="988" y="290" width="48" height="14" rx="2" fill="#F4F6F9"/>
+  <text x="1012" y="300" fill="#5E6675" font-size="8" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REPORT</text>
+
+  <!-- Node 1: PR Git Delta (Input) -->
+  <rect x="32" y="208" width="168" height="112" rx="6" fill="#F4F6F9"/>
+  <rect x="32" y="208" width="168" height="112" rx="6" fill="#EEF2F6" stroke="#5E6675" stroke-width="1.2"/>
+  <rect x="44" y="218" width="44" height="14" rx="2" fill="#FFFFFF" stroke="#CFD6E2" stroke-width="0.8"/>
+  <text x="66" y="228" fill="#454C59" font-size="8" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">INPUT</text>
+  <text x="116" y="254" fill="#14171F" font-size="13" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" text-anchor="middle">PR Git Delta</text>
+  <text x="116" y="274" fill="#454C59" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">merge-base vs HEAD</text>
+  <text x="116" y="292" fill="#5E6675" font-size="9" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">git -z / O_NOFOLLOW</text>
+  <text x="116" y="308" fill="#5E6675" font-size="9" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">2 MB &amp; depth &lt;= 200</text>
+
+  <!-- Node 2: Declarative Policy & Runtime Tool SDK -->
+  <rect x="256" y="88" width="208" height="96" rx="6" fill="#F4F6F9"/>
+  <rect x="256" y="88" width="208" height="96" rx="6" fill="#F8FAFC" stroke="#5E6675" stroke-width="1.2" stroke-dasharray="5,4"/>
+  <rect x="268" y="98" width="68" height="14" rx="2" fill="#FFFFFF" stroke="#CFD6E2" stroke-width="0.8"/>
+  <text x="302" y="108" fill="#454C59" font-size="8" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT SDK</text>
+  <text x="360" y="132" fill="#14171F" font-size="12.5" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" text-anchor="middle">PolicyGuard &amp; TOML</text>
+  <text x="360" y="152" fill="#454C59" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">@protect_tool / Decimal</text>
+  <text x="360" y="168" fill="#5E6675" font-size="9" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">realpath &amp; SSRF IP guard</text>
+
+  <!-- Node 3: Pillar 1 AST, SSA & IPI Engine -->
+  <rect x="256" y="200" width="208" height="132" rx="6" fill="#F4F6F9"/>
+  <rect x="256" y="200" width="208" height="132" rx="6" fill="#FFFFFF" stroke="#14171F" stroke-width="1.2"/>
+  <rect x="268" y="210" width="60" height="14" rx="2" fill="#F8FAFC" stroke="#CFD6E2" stroke-width="0.8"/>
+  <text x="298" y="220" fill="#14171F" font-size="8" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PILLAR 1</text>
+  <text x="360" y="246" fill="#14171F" font-size="13" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" text-anchor="middle">AST, SSA &amp; IPI Engine</text>
+  <text x="360" y="268" fill="#454C59" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">3-stage refactor align</text>
+  <text x="360" y="286" fill="#5E6675" font-size="9" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">depth-2 helper inlining</text>
+  <text x="360" y="304" fill="#5E6675" font-size="9" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">Trojan bidi &amp; harness gate</text>
+  <text x="360" y="320" fill="#454C59" font-size="9" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">VG001-04, VG006-10, VG012</text>
+
+  <!-- Node 4: Pillar 2 Z3 SMT & Policy Prover (FOCAL #1) -->
+  <rect x="528" y="116" width="280" height="84" rx="6" fill="#F4F6F9"/>
+  <rect x="528" y="116" width="280" height="84" rx="6" fill="#FDF1F0" stroke="#C92A1D" stroke-width="1.5"/>
+  <rect x="540" y="126" width="60" height="14" rx="2" fill="#FFFFFF" stroke="#F4CECB" stroke-width="0.8"/>
+  <text x="570" y="136" fill="#A61E13" font-size="8" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PILLAR 2</text>
+  <text x="668" y="154" fill="#14171F" font-size="13" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" text-anchor="middle">Z3 SMT &amp; Policy Prover</text>
+  <text x="668" y="172" fill="#454C59" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">rlimit=500k  seed=42  zero-eval()</text>
+  <text x="668" y="188" fill="#A61E13" font-size="9" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">VG002 implication + VG005 witness</text>
+
+  <!-- Node 5: Pillar 3 PEP 669 Pipe Supervisor -->
+  <rect x="528" y="216" width="280" height="84" rx="6" fill="#F4F6F9"/>
+  <rect x="528" y="216" width="280" height="84" rx="6" fill="#FFFFFF" stroke="#14171F" stroke-width="1.2"/>
+  <rect x="540" y="226" width="60" height="14" rx="2" fill="#F8FAFC" stroke="#CFD6E2" stroke-width="0.8"/>
+  <text x="570" y="236" fill="#14171F" font-size="8" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PILLAR 3</text>
+  <text x="668" y="254" fill="#14171F" font-size="13" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" text-anchor="middle">PEP 669 Pipe Supervisor</text>
+  <text x="668" y="272" fill="#454C59" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">os.pipe()  CodeType PY_START hits</text>
+  <text x="668" y="288" fill="#5E6675" font-size="9" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">dual __eq__ sentinel &amp; audit hooks</text>
+
+  <!-- Node 6: Pillar 4 Immutable Baseline & Ed25519 Waivers -->
+  <rect x="528" y="316" width="280" height="84" rx="6" fill="#F4F6F9"/>
+  <rect x="528" y="316" width="280" height="84" rx="6" fill="#F8FAFC" stroke="#454C59" stroke-width="1.2"/>
+  <rect x="540" y="326" width="60" height="14" rx="2" fill="#FFFFFF" stroke="#CFD6E2" stroke-width="0.8"/>
+  <text x="570" y="336" fill="#454C59" font-size="8" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PILLAR 4</text>
+  <text x="668" y="354" fill="#14171F" font-size="13" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" text-anchor="middle">Baseline &amp; Ed25519 Waivers</text>
+  <text x="668" y="372" fill="#454C59" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">&lt;base_ref&gt;:.verify-guard.lock.json</text>
+  <text x="668" y="388" fill="#5E6675" font-size="9" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">VG011 drift + dual-SHA256 waivers</text>
+
+  <!-- Node 7: Pillar 5 Verdict & Waiver Reconciler (FOCAL #2) -->
+  <rect x="872" y="168" width="216" height="108" rx="6" fill="#F4F6F9"/>
+  <rect x="872" y="168" width="216" height="108" rx="6" fill="#FDF1F0" stroke="#C92A1D" stroke-width="1.5"/>
+  <rect x="884" y="178" width="60" height="14" rx="2" fill="#FFFFFF" stroke="#F4CECB" stroke-width="0.8"/>
+  <text x="914" y="188" fill="#A61E13" font-size="8" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PILLAR 5</text>
+  <text x="980" y="214" fill="#14171F" font-size="13" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" text-anchor="middle">Gate Verdict &amp; AuditTrail</text>
+  <text x="980" y="234" fill="#A61E13" font-size="9.5" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">PASS  |  WARN  |  BLOCK</text>
+  <text x="980" y="252" fill="#454C59" font-size="9" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">NON_WAIVABLE: VG008/09/12</text>
+  <text x="980" y="266" fill="#5E6675" font-size="8.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">SHA-256 deterministic finding_id</text>
+
+  <!-- Node 8: Delivery Surfaces -->
+  <rect x="872" y="320" width="216" height="96" rx="6" fill="#F4F6F9"/>
+  <rect x="872" y="320" width="216" height="96" rx="6" fill="#FFFFFF" stroke="#14171F" stroke-width="1.2"/>
+  <rect x="884" y="330" width="64" height="14" rx="2" fill="#F8FAFC" stroke="#CFD6E2" stroke-width="0.8"/>
+  <text x="916" y="340" fill="#14171F" font-size="8" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SURFACES</text>
+  <text x="980" y="362" fill="#14171F" font-size="13" font-weight="700" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" text-anchor="middle">CI Review &amp; Workbench</text>
+  <text x="980" y="382" fill="#454C59" font-size="9.5" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">action.yml / PR diff hunks</text>
+  <text x="980" y="398" fill="#5E6675" font-size="9" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" text-anchor="middle">SARIF 2.1.0 + Offline HTML</text>
+
+  <!-- Bottom Legend Strip -->
+  <line x1="32" y1="452" x2="1088" y2="452" stroke="#DFE3EC" stroke-width="1"/>
+  <text x="32" y="484" fill="#5E6675" font-size="8.5" font-weight="600" font-family="'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
+
+  <rect x="108" y="472" width="16" height="16" rx="3" fill="#FDF1F0" stroke="#C92A1D" stroke-width="1.4"/>
+  <text x="132" y="484" fill="#454C59" font-size="10.5" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Focal Prover &amp; Gate Verdict</text>
+
+  <rect x="308" y="472" width="16" height="16" rx="3" fill="#FFFFFF" stroke="#14171F" stroke-width="1.2"/>
+  <text x="332" y="484" fill="#454C59" font-size="10.5" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Deterministic Engine / Surface</text>
+
+  <rect x="524" y="472" width="16" height="16" rx="3" fill="#F8FAFC" stroke="#454C59" stroke-width="1.2"/>
+  <text x="548" y="484" fill="#454C59" font-size="10.5" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Immutable &lt;base_ref&gt; Lock</text>
+
+  <rect x="720" y="472" width="16" height="16" rx="3" fill="#F8FAFC" stroke="#5E6675" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <text x="744" y="484" fill="#454C59" font-size="10.5" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">External Runtime Tool Guard</text>
+
+  <line x1="920" y1="480" x2="948" y2="480" stroke="#C92A1D" stroke-width="1.5" marker-end="url(#vg-arch-arrow-accent)"/>
+  <text x="956" y="484" fill="#454C59" font-size="10.5" font-family="'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">Primary Proof Path</text>
+</svg>

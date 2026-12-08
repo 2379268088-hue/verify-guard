@@ -1,0 +1,16 @@
+- id: verify-guard-check
+  name: verify-guard deterministic anti-reward-hacking gate
+  description: Verify AST/SSA semantic preservation, Z3 hardcoding/implication proofs, and runtime SUT penetration against HEAD.
+  entry: verify-guard check --base HEAD
+  language: python
+  types: [python]
+  pass_filenames: false
+  always_run: true
+
+- id: verify-guard-policy-verify
+  name: verify-guard declarative Z3 policy consistency check
+  description: Prove satisfiability and absence of contradictory rules in .verify-guard.toml via Z3 unsat_core.
+  entry: verify-guard policy-verify --policy .verify-guard.toml
+  language: python
+  files: ^\.verify-guard\.toml$
+  pass_filenames: false

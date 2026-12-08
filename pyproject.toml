@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling>=1.20.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "verify-guard"
+version = "1.0.0"
+description = "Deterministic anti-reward-hacking CI gate and external Z3 policy guard for autonomous coding agents."
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [
+    { name = "2379268088-hue", email = "2379268088-hue@users.noreply.github.com" },
+]
+keywords = [
+    "ci",
+    "verification",
+    "z3",
+    "smt",
+    "pytest",
+    "ast",
+    "code-audit",
+    "coding-agents",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = [
+    "z3-solver>=4.13.0",
+    "pytest>=8.0",
+    "cryptography>=42.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "cryptography>=42.0",
+]
+
+[project.scripts]
+verify-guard = "verify_guard.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/verify_guard"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", ".", "tests"]

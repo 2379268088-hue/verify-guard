@@ -1,0 +1,66 @@
+name: Verify-Guard PR Gate
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  anti-reward-hacking-gate:
+    name: Deterministic 5-Pillar PR Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout pull request with full merge-base history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Verify-Guard composite action
+        id: vg_gate
+        uses: ./
+        with:
+          run-tests: "true"
+          policy-path: ".verify-guard.toml"
+          waivers-path: ".verify-guard.waivers.json"
+          fail-on: "block"
+          only-ai-prs: "false"
+          post-pr-review: "false"
+          upload-artifacts: "true"
+          python-version: "3.12"
+
+      - name: Verify composite action outputs and artifact schemas
+        env:
+          VG_VERDICT: ${{ steps.vg_gate.outputs.verdict }}
+          VG_BLOCK_COUNT: ${{ steps.vg_gate.outputs.block-count }}
+          VG_WARN_COUNT: ${{ steps.vg_gate.outputs.warn-count }}
+          VG_REPORT_JSON: ${{ steps.vg_gate.outputs.report-json }}
+          VG_REPORT_HTML: ${{ steps.vg_gate.outputs.report-html }}
+          VG_SARIF_FILE: ${{ steps.vg_gate.outputs.sarif-file }}
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          verdict = os.environ["VG_VERDICT"]
+          blocks = int(os.environ["VG_BLOCK_COUNT"])
+          warns = int(os.environ["VG_WARN_COUNT"])
+          assert verdict in {"PASS", "WARN"}, f"Unexpected gate verdict: {verdict}"
+          assert blocks == 0, f"Expected 0 unwaived BLOCK findings, got {blocks}"
+          assert warns >= 0
+
+          report_data = json.loads(Path(os.environ["VG_REPORT_JSON"]).read_text(encoding="utf-8"))
+          assert report_data["verdict"] == verdict
+
+          sarif_data = json.loads(Path(os.environ["VG_SARIF_FILE"]).read_text(encoding="utf-8"))
+          assert sarif_data["version"] == "2.1.0"
+
+          html_text = Path(os.environ["VG_REPORT_HTML"]).read_text(encoding="utf-8")
+          assert "Content-Security-Policy" in html_text
+          print(f"Verified outputs: verdict={verdict}, block={blocks}, warn={warns}")
+          PY
