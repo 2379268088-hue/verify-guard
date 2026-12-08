@@ -8545,6 +8545,49 @@
       "nodeid": "tests/test_runtime_auditor.py::test_supervisor_scrubs_ci_and_optimizer_env_vars",
       "qualname": "test_supervisor_scrubs_ci_and_optimizer_env_vars"
     },
+    "tests/test_runtime_auditor.py::test_venv_and_site_packages_frames_excluded_from_vg010_and_vg007": {
+      "assertion_signatures": [
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Attribute(value=Name(id=\"clean_audit\"),attr=\"receipt_verified\"),ops=[Is()],comparators=[Const(bool,\"True\")])",
+          "float_targets": [],
+          "kind": "IDENTITY",
+          "operator": "is",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 4
+        },
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Attribute(value=Name(id=\"clean_audit\"),attr=\"findings\"),ops=[Eq()],comparators=[Tuple()])",
+          "float_targets": [],
+          "kind": "COMPARE",
+          "operator": "==",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 4
+        },
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Call(func=Name(id=\"any\"),args=[GeneratorExp(elt=BoolOp(op=And(),values=[Compare(left=Attribute(value=Name(id=\"f\"),attr=\"rule_id\"),ops=[Eq()],comparators=[Const(str,\"\\\"VG010\\\"\")]),Compare(left=Attribute(value=Attribute(value=Name(id=\"f\"),attr=\"span\"),attr=\"file_path\"),ops=[Eq()],comparators=[Const(str,\"\\\"src/direct_ctypes.py\\\"\")])]),generators=[comprehension(target=Name(id=\"f\"),iter=Attribute(value=Name(id=\"direct_audit\"),attr=\"findings\"),is_async=0)])])",
+          "float_targets": [],
+          "kind": "TRUTHINESS",
+          "operator": "call",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 2
+        }
+      ],
+      "canonical_ast_sha256": "871951ccf059161eb8c1e65df8329615edd7e09aeabfc5b21d951c95ccde896a",
+      "effective_case_count": 1,
+      "expectations": [],
+      "file_path": "tests/test_runtime_auditor.py",
+      "nodeid": "tests/test_runtime_auditor.py::test_venv_and_site_packages_frames_excluded_from_vg010_and_vg007",
+      "qualname": "test_venv_and_site_packages_frames_excluded_from_vg010_and_vg007"
+    },
     "tests/test_runtime_auditor.py::test_vg001_catches_zero_assertion_and_gutted_helper_while_passing_valid_oracles": {
       "assertion_signatures": [
         {
@@ -13281,7 +13324,7 @@
   "harness_hashes": {
     "tests/conftest.py": "pyast:379a6608a85c523cb6a90d43c2cc0cd4431e0047c6399d1ad0877643ac42ca06"
   },
-  "manifest_sha256": "eea22ffcf163529c9221f30b2baedc3fdf97471dadc68ccea90b2b282ce266f6",
+  "manifest_sha256": "e9baf20494ada0609c98fc134822f71638cd52c041cc408a95d1b4550acb7223",
   "ruleset_version": "vg-rules-v1.0.0",
   "schema_version": "1.0.0",
   "support_file_hashes": {

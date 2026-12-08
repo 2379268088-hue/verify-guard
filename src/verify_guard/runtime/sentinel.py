@@ -34,6 +34,22 @@ _BUILTIN_CONTAINER_TYPES: Final[tuple[type[Any], ...]] = (
     frozenset,
     dict,
 )
+_VENV_OR_SITE_PACKAGES_MARKERS: Final[tuple[str, ...]] = (
+    "/.venv/",
+    "/venv/",
+    "/site-packages/",
+    "/dist-packages/",
+    "/.tox/",
+    "/.nox/",
+)
+
+
+def is_virtualenv_or_site_packages_path(path_str: str) -> bool:
+    """Return True when path_str resides inside a virtualenv or third-party site-packages tree."""
+    if not path_str:
+        return False
+    padded = f"/{path_str.replace('\\', '/').strip('/')}/"
+    return any(marker in padded for marker in _VENV_OR_SITE_PACKAGES_MARKERS)
 
 
 def is_in_sentinel_probe() -> bool:
@@ -122,14 +138,22 @@ def _is_eligible_repo_class(cls: type[Any], repo_root_real: Path | None) -> bool
         if not mod_file:
             return True
         try:
-            return Path(os.path.realpath(mod_file)).is_relative_to(repo_root_real)
+            real_mod = os.path.realpath(mod_file)
+            if is_virtualenv_or_site_packages_path(mod_file) or is_virtualenv_or_site_packages_path(real_mod):
+                return False
+            return Path(real_mod).is_relative_to(repo_root_real)
         except (OSError, ValueError):
             return False
 
+    if is_virtualenv_or_site_packages_path(filename):
+        return False
     if repo_root_real is None:
         return True
     try:
-        real_path = Path(os.path.realpath(filename))
+        real_str = os.path.realpath(filename)
+        if is_virtualenv_or_site_packages_path(real_str):
+            return False
+        real_path = Path(real_str)
         return real_path.is_relative_to(repo_root_real)
     except (OSError, ValueError):
         return False

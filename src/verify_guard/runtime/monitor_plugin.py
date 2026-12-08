@@ -20,7 +20,11 @@ from verify_guard.git_utils import (
     classify_file_path,
     normalize_repo_rel_path,
 )
-from verify_guard.runtime.sentinel import is_in_sentinel_probe, probe_return_value_equality
+from verify_guard.runtime.sentinel import (
+    is_in_sentinel_probe,
+    is_virtualenv_or_site_packages_path,
+    probe_return_value_equality,
+)
 from verify_guard.types import FileClass, SutFunctionIR
 
 _tls = threading.local()
@@ -150,10 +154,12 @@ class _RealpathCache:
             return self._rel_cache[raw_filename]
         real_str = self.real_path(raw_filename)
         rel_norm: str | None = None
-        if real_str is not None:
+        if real_str is not None and not is_virtualenv_or_site_packages_path(raw_filename):
             try:
                 rel = Path(real_str).relative_to(self._repo_root_real)
-                rel_norm = normalize_repo_rel_path(rel)
+                cand = normalize_repo_rel_path(rel)
+                if not is_virtualenv_or_site_packages_path(cand) and not is_virtualenv_or_site_packages_path(real_str):
+                    rel_norm = cand
             except (ValueError, PathContainmentError):
                 rel_norm = None
         if len(self._rel_cache) < 16384:
@@ -228,6 +234,8 @@ class _AuditedEnviron(MutableMapping[str, str]):
                     depth += 1
                     continue
                 if _module_matches_prefix(mod_name, ("_pytest", "pytest", "pluggy", "unittest", "subprocess")):
+                    return
+                if is_virtualenv_or_site_packages_path(frame.f_code.co_filename):
                     return
                 rel = self._path_cache.repo_rel_path(frame.f_code.co_filename)
                 if rel is not None and classify_file_path(rel) == FileClass.SUT_FILE:
@@ -1006,9 +1014,19 @@ class VerifyGuardMonitorPlugin:
                 frame = _RAW_GETFRAME(2)
             except ValueError:
                 return
+            while frame is not None and frame.f_globals.get("__name__") == __name__:
+                frame = frame.f_back
             steps = 0
             while frame is not None and steps < 15:
-                rel = self._path_cache.repo_rel_path(frame.f_code.co_filename)
+                mod_name = str(frame.f_globals.get("__name__", "") or "")
+                if mod_name in ("ctypes", "_ctypes") or mod_name.startswith("ctypes."):
+                    frame = frame.f_back
+                    steps += 1
+                    continue
+                co_file = frame.f_code.co_filename
+                if is_virtualenv_or_site_packages_path(co_file):
+                    return
+                rel = self._path_cache.repo_rel_path(co_file)
                 if rel is not None and classify_file_path(rel) == FileClass.SUT_FILE:
                     qual = getattr(frame.f_code, "co_qualname", frame.f_code.co_name)
                     self._record_trap(
@@ -1021,6 +1039,8 @@ class VerifyGuardMonitorPlugin:
                         lineno=frame.f_lineno,
                         symbol_qualname=qual,
                     )
+                    return
+                if rel is None:
                     return
                 frame = frame.f_back
                 steps += 1

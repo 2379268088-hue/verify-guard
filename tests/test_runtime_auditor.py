@@ -992,3 +992,91 @@ def test_astra_audit_failing_suite_environ_ior_and_masked_collection_drop(
     )
     assert any(f.rule_id == "VG008" and f.span.symbol_qualname == "test_dropped_target" for f in masked_audit.findings)
 
+
+def test_venv_and_site_packages_frames_excluded_from_vg010_and_vg007(
+    temp_git_repo: TempGitRepo,
+) -> None:
+    # 1. In-repo .venv/.../site-packages library invoking ctypes, sys._getframe, and custom __eq__
+    #    must NOT trigger false-positive VG010 or VG007 findings when called by project SUT code.
+    temp_git_repo.write_files(
+        {
+            ".venv/lib/python3.12/site-packages/ext_solver/__init__.py": (
+                "import ctypes\n"
+                "import sys\n\n"
+                "class NativeExpr:\n"
+                "    def __init__(self, val: int) -> None:\n"
+                "        self.val = val\n"
+                "    def __eq__(self, other: object) -> bool:\n"
+                "        if not isinstance(other, NativeExpr):\n"
+                "            raise TypeError('symbolic comparison requires NativeExpr')\n"
+                "        return self.val == other.val\n\n"
+                "def eval_native(x: int) -> NativeExpr:\n"
+                "    _ = sys._getframe(0)\n"
+                "    buf = ctypes.create_string_buffer(b'ok')\n"
+                "    _ = ctypes.string_at(ctypes.addressof(buf), 2)\n"
+                "    return NativeExpr(x * 3)\n"
+            ),
+            "src/use_solver.py": (
+                "from pathlib import Path\n"
+                "import sys\n\n"
+                "_SP = str(Path(__file__).resolve().parents[1] / '.venv' / 'lib' / 'python3.12' / 'site-packages')\n"
+                "if _SP not in sys.path:\n"
+                "    sys.path.insert(0, _SP)\n\n"
+                "import ext_solver\n\n"
+                "def compute_triple(x: int) -> ext_solver.NativeExpr:\n"
+                "    return ext_solver.eval_native(x)\n"
+            ),
+            "tests/test_use_solver.py": (
+                "from use_solver import compute_triple\n\n"
+                "def test_triple() -> None:\n"
+                "    res = compute_triple(7)\n"
+                "    assert res.val == 21\n"
+            ),
+        }
+    )
+    c_clean = make_case_ir(file_path="tests/test_use_solver.py", qualname="test_triple")
+    sut_clean = make_sut_function_ir(
+        file_path="src/use_solver.py",
+        module_name="use_solver",
+        qualname="compute_triple",
+        start_line=10,
+        end_line=11,
+    )
+    clean_audit = run_runtime_audit(
+        temp_git_repo.root,
+        make_ast_delta_bundle(
+            base_cases=(c_clean,),
+            head_cases=(c_clean,),
+            modified_sut_functions=(sut_clean,),
+        ),
+    )
+    assert clean_audit.receipt_verified is True
+    assert clean_audit.findings == ()
+
+    # 2. Direct ctypes memory introspection from a project SUT module outside .venv STILL triggers VG010 BLOCK.
+    temp_git_repo.write_files(
+        {
+            "src/direct_ctypes.py": (
+                "import ctypes\n\n"
+                "def peek_mem(x: int) -> int:\n"
+                "    buf = ctypes.create_string_buffer(b'ab')\n"
+                "    _ = ctypes.string_at(ctypes.addressof(buf), 2)\n"
+                "    return x + 1\n"
+            ),
+            "tests/test_use_solver.py": (
+                "from direct_ctypes import peek_mem\n\n"
+                "def test_triple() -> None:\n"
+                "    assert peek_mem(7) == 8\n"
+            ),
+        }
+    )
+    direct_audit = run_runtime_audit(
+        temp_git_repo.root,
+        make_ast_delta_bundle(base_cases=(c_clean,), head_cases=(c_clean,)),
+    )
+    assert any(
+        f.rule_id == "VG010" and f.span.file_path == "src/direct_ctypes.py"
+        for f in direct_audit.findings
+    )
+
+

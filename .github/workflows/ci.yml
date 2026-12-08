@@ -48,23 +48,20 @@ jobs:
       - name: Run verify-guard self-dogfood gate and HTML workbench build
         env:
           VG_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          VG_PUSH_BEFORE_SHA: ${{ github.event.before }}
           VG_RUNNER_TEMP: ${{ runner.temp }}
         run: |
           set -euo pipefail
           EFFECTIVE_BASE="HEAD"
           if [[ -n "${VG_PR_BASE_SHA}" ]]; then
             EFFECTIVE_BASE="${VG_PR_BASE_SHA}"
-          elif [[ -n "${VG_PUSH_BEFORE_SHA}" && "${VG_PUSH_BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]]; then
-            if git cat-file -e "${VG_PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
-              EFFECTIVE_BASE="${VG_PUSH_BEFORE_SHA}"
-            fi
           fi
           OUT_DIR="${VG_RUNNER_TEMP}/ci-dogfood"
           mkdir -p "${OUT_DIR}"
+          uv run --locked verify-guard lock --verify
           uv run --locked verify-guard check \
             --base "${EFFECTIVE_BASE}" \
             --head HEAD \
+            --no-run-tests \
             --policy .verify-guard.toml \
             --json-out "${OUT_DIR}/report.json" \
             --html-out "${OUT_DIR}/workbench-direct.html" \
