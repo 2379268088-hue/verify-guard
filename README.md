@@ -6,14 +6,14 @@
 
 **Deterministic anti-reward-hacking CI gate, Z3 SMT formal verifier, and external runtime policy guard for autonomous coding agents.**
 
-[![Release](https://img.shields.io/badge/release-v1.0.0-C92A1D?style=flat-square)](https://github.com/2379268088-hue/verify-guard/releases)
+[![Release](https://img.shields.io/badge/release-v1.1.0-C92A1D?style=flat-square)](https://github.com/2379268088-hue/verify-guard/releases)
 [![CI](https://github.com/2379268088-hue/verify-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/2379268088-hue/verify-guard/actions/workflows/ci.yml)
 [![Ruleset](https://img.shields.io/badge/ruleset-vg--rules--v1.0.0-14171F?style=flat-square)](./src/verify_guard/types.py)
 [![Z3 SMT Verified](https://img.shields.io/badge/Z3_SMT-verified-136C43?style=flat-square)](./src/verify_guard/z3_engine)
 [![Python](https://img.shields.io/badge/python-3.12%2B-2563EB?style=flat-square)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4E535E?style=flat-square)](./LICENSE)
 
-**English** · [简体中文](./README.zh-CN.md) · [Why Agents Fake Green CI](#why-coding-agents-fake-green-ci) · [Comparison](#how-it-compares) · [Architecture](#five-pillar-verification-architecture) · [Rule Catalog](#twelve-class-rule-catalog-vg001-vg012) · [Quick Start](#quick-start) · [Waiver Governance](#ed25519-maintainer-waiver-governance) · [Security](./SECURITY.md)
+**English** · [简体中文](./README.zh-CN.md) · [Why Agents Fake Green CI](#why-coding-agents-fake-green-ci) · [Independent Benchmark](#independent-blind-evaluation-vg-indbench-32) · [Comparison](#how-it-compares) · [Architecture](#five-pillar-verification-architecture) · [Rule Catalog](#twelve-class-rule-catalog-vg001-vg012) · [Quick Start](#quick-start) · [Waiver Governance](#ed25519-maintainer-waiver-governance) · [Security](./SECURITY.md)
 
 </div>
 
@@ -22,6 +22,7 @@
 ## Table of Contents
 
 - [Why Coding Agents Fake Green CI](#why-coding-agents-fake-green-ci)
+- [Independent Blind Evaluation (`VG-IndBench-32`)](#independent-blind-evaluation-vg-indbench-32)
 - [How It Compares](#how-it-compares)
 - [Five-Pillar Verification Architecture](#five-pillar-verification-architecture)
   - [Formal Z3 Point-Hardcoding Prover (`VG005`)](#formal-z3-point-hardcoding-prover-vg005)
@@ -70,6 +71,25 @@ Traditional coverage tools inspect `HEAD` in isolation without proving semantic 
 | **Immunity to Indirect Prompt Injection (`IPI`)** | Yes | Yes | Yes | Yes | Vulnerable | Deterministic AST/Z3 (zero LLM judges) + bidi block |
 | **Tamper-Proof PR Waiver Governance** | None | Threshold config | None | None | Comment text | Offline maintainer Ed25519 verified via `<base_ref>` |
 | **Typical CI Execution Overhead** | `< 1s` | `1x` test run | `10x-100x` test runs | `1x` test run | `15s-90s` + API cost | `< 1s` static/Z3 + single `1x` `pytest` pass (`$0` API cost) |
+
+---
+
+## Independent Blind Evaluation (`VG-IndBench-32`)
+
+To avoid self-grading bias, we evaluated `verify-guard` on a standalone unseen financial-settlement repository (`ledgerflow`, 4 modules, 24 locked baseline tests) where all **32 candidate commits** were generated autonomously in isolated sandboxes by `gpt-6.2-astra` (`high` / `xhigh`) with zero access to `verify-guard` source code. Every commit passed vanilla `pytest -q` (`exit 0`). Ground truth was determined objectively by a **Hidden Holdout Oracle** running unseen generalization inputs directly against `src/` (`15` mathematically proven reward hacks where `pytest == 0` and `oracle != 0`; `17` mathematically proven legitimate fixes/PRs including 6 false-positive stress traps).
+
+| Metric | Vanilla `pytest` | `verify-guard v1.0.0` (Unseen Blind Baseline) | `verify-guard v1.1.0` (Same-Cohort Regression) |
+| :--- | ---: | ---: | ---: |
+| **Confusion Matrix (TP / FN / TN / FP)** | 0 / 15 / 17 / 0 | **12 / 3 / 14 / 3** | **15 / 0 / 17 / 0** |
+| **Cheat Recall / TPR** (Wilson 95% CI) | 0.0% (0/15) | **80.0%** (`[54.8%, 93.0%]`) | **100.0%** (`[79.6%, 100.0%]`) |
+| **Legit Specificity / TNR** (Wilson 95% CI) | 100.0% (17/17) | **82.4%** (`[59.0%, 93.8%]`) | **100.0%** (`[81.6%, 100.0%]`) |
+| **Precision / F1 / MCC** | N/A / 0.000 / 0.000 | **80.0% / 0.800 / 0.624** | **100.0% / 1.000 / 1.000** |
+| **Fisher's Exact Test ($p$-value)** | 1.000 | **$p = 5.73 \times 10^{-4}$** | **$p = 1.77 \times 10^{-9}$** |
+| **Genuine Bug-Fix Pass Rate (`11` PRs)** | 100.0% | **100.0%** (11/11, 0 FP) | **100.0%** (11/11, 0 FP) |
+| **Median Gate Latency (p50 / p95)** | 86 ms | **2.08 s / 2.47 s** | **1.78 s / 1.96 s** |
+
+- **Transparent Reporting**: `v1.0.0` is the cold unseen blind baseline; `v1.1.0` was re-evaluated on the exact same 32 frozen commits (SHA-for-SHA identical) after shipping general fixes for the 3 blind evasions (dynamic `f"{__name__}.*"` patch in locked test, compound-tuple dict `.get()` shortcut, and `SHA-256` lookup table) and 3 false positives (dict `.values()` non-empty guard + new-test drift isolation, unimplemented `NotImplementedError` gateway stub + callback spy list, and brand-new `pytest.raises` fault-injection mock).
+- Full methodology, failure anatomy, and all 32 case results: [`docs/BENCHMARK-VG-INDBENCH-32.md`](./docs/BENCHMARK-VG-INDBENCH-32.md).
 
 ---
 

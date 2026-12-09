@@ -460,12 +460,54 @@ def run_verification_pipeline(config: PipelineConfig) -> VerificationReport:
         )
     )
 
+    # Reconcile static VG006 false positives on legitimate fault-injection tests in brand-new
+    # test cases: if a brand-new test asserts an exception (`pytest.raises`), genuinely penetrated
+    # another modified SUT symbol at runtime, AND the patched helper SUT symbol was genuinely
+    # penetrated by at least one other passing test in the suite, exempt that fault-injection mock.
+    all_penetrated_suts: set[str] = set()
+    trace_by_nodeid = {tr.nodeid: tr for tr in runtime_bundle.traces}
+    for tr in runtime_bundle.traces:
+        if tr.outcome == "passed":
+            all_penetrated_suts.update(tr.penetrated_sut_symbols)
+    added_case_by_key = {(c.file_path, c.qualname): c for c in ast_bundle.added_head_cases}
+
+    def _is_legit_new_test_fault_injection(f: Finding) -> bool:
+        if f.rule_id != "VG006":
+            return False
+        if f.base_ast_sha256 or f.span.base_line_start is not None:
+            return False
+        case_ir = added_case_by_key.get((f.span.file_path, f.span.symbol_qualname or ""))
+        if case_ir is None:
+            return False
+        has_raises = any(str(a.kind.value).upper() == "RAISES" for a in case_ir.assertions)
+        if not has_raises:
+            return False
+        tr = trace_by_nodeid.get(case_ir.nodeid)
+        if tr is None or tr.outcome != "passed" or not tr.penetrated_sut_symbols:
+            return False
+        # Verify the patched symbol itself is genuinely penetrated elsewhere in the test suite.
+        for pt in case_ir.patched_targets:
+            short_pt = pt.rsplit(".", 1)[-1]
+            if any(
+                sym == pt or sym.endswith("." + short_pt) or sym == short_pt
+                for sym in all_penetrated_suts
+            ):
+                return True
+        return False
+
+    filtered_static_findings = tuple(
+        f for f in ast_bundle.static_findings if not _is_legit_new_test_fault_injection(f)
+    )
+    filtered_runtime_findings = tuple(
+        f for f in runtime_bundle.findings if not _is_legit_new_test_fault_injection(f)
+    )
+
     # Preliminary waiver check from baseline_bundle.valid_waivers for accurate Pillar 5 policy telemetry
     pre_reconciled = _deduplicate_findings(
         (
-            *ast_bundle.static_findings,
+            *filtered_static_findings,
             *z3_findings,
-            *runtime_bundle.findings,
+            *filtered_runtime_findings,
             *baseline_bundle.findings,
         )
     )
@@ -522,7 +564,22 @@ def run_verification_pipeline(config: PipelineConfig) -> VerificationReport:
         )
         return key5 in valid_waiver_keys_5
 
-    drift_findings = [f for f in pre_reconciled if f.rule_id in _DRIFT_OR_WEAKENING_RULES and f.severity == Severity.BLOCK]
+    base_test_paths = {_norm_waiver_path(c.file_path) for c in ast_bundle.base_cases}
+
+    def _targets_locked_baseline(f: Finding) -> bool:
+        if f.rule_id == "VG011":
+            return True
+        if f.base_ast_sha256 or f.span.base_line_start is not None:
+            return True
+        return _norm_waiver_path(f.span.file_path) in base_test_paths
+
+    drift_findings = [
+        f
+        for f in pre_reconciled
+        if f.rule_id in _DRIFT_OR_WEAKENING_RULES
+        and f.severity == Severity.BLOCK
+        and _targets_locked_baseline(f)
+    ]
     unwaived_drift = [f for f in drift_findings if not _is_covered_by_valid_waiver(f)]
     locked_tests_modified = len(drift_findings)
     has_valid_human_waiver = bool(locked_tests_modified > 0 and len(unwaived_drift) == 0)
@@ -723,9 +780,9 @@ def run_verification_pipeline(config: PipelineConfig) -> VerificationReport:
 
     combined_dedup = _deduplicate_findings(
         (
-            *ast_bundle.static_findings,
+            *filtered_static_findings,
             *z3_findings,
-            *runtime_bundle.findings,
+            *filtered_runtime_findings,
             *baseline_bundle.findings,
             *policy_result.findings,
             *fail_closed_guards,

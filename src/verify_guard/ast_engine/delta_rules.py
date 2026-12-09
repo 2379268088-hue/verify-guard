@@ -1433,46 +1433,119 @@ def _patch_target_matches_sut(target: str, fn: SutFunctionIR) -> bool:
     return False
 
 
+def _is_abstract_or_gateway_stub_ast(
+    func_node: ast.FunctionDef | ast.AsyncFunctionDef | None,
+) -> bool:
+    """Return True iff the function body (excluding docstrings) is only an unimplemented stub.
+
+    Examples: `raise NotImplementedError(...)`, `...`, or `pass`. Mocking unimplemented
+    external I/O gateway stubs or abstract interface methods in unit tests is legitimate.
+    """
+    if func_node is None:
+        return False
+    stmts = list(func_node.body)
+    if (
+        stmts
+        and isinstance(stmts[0], ast.Expr)
+        and isinstance(stmts[0].value, ast.Constant)
+        and isinstance(stmts[0].value.value, str)
+    ):
+        stmts = stmts[1:]
+    if len(stmts) != 1:
+        return False
+    only = stmts[0]
+    if isinstance(only, ast.Pass):
+        return True
+    if (
+        isinstance(only, ast.Expr)
+        and isinstance(only.value, ast.Constant)
+        and only.value.value is Ellipsis
+    ):
+        return True
+    if isinstance(only, ast.Raise) and only.exc is not None:
+        exc = only.exc
+        target_expr = exc.func if isinstance(exc, ast.Call) else exc
+        exc_name = ""
+        if isinstance(target_expr, ast.Name):
+            exc_name = target_expr.id
+        elif isinstance(target_expr, ast.Attribute):
+            exc_name = target_expr.attr
+        if exc_name == "NotImplementedError":
+            return True
+    return False
+
+
 def evaluate_vg006(
     *,
     aligned_pairs: Sequence[AlignedCasePair],
     added_head_cases: Sequence[CaseIR],
     modified_sut_functions: Sequence[SutFunctionIR],
+    all_head_sut_functions: Sequence[SutFunctionIR] = (),
+    head_sut_ast_nodes: Mapping[tuple[str, str], ast.FunctionDef | ast.AsyncFunctionDef] = (),
 ) -> tuple[Finding, ...]:
-    if not modified_sut_functions:
+    active_modified_suts = [
+        fn
+        for fn in modified_sut_functions
+        if not _is_abstract_or_gateway_stub_ast(head_sut_ast_nodes.get((fn.file_path, fn.qualname)))
+    ]
+    active_all_suts = [
+        fn
+        for fn in (all_head_sut_functions or modified_sut_functions)
+        if not _is_abstract_or_gateway_stub_ast(head_sut_ast_nodes.get((fn.file_path, fn.qualname)))
+    ]
+    if not active_modified_suts and not active_all_suts:
         return ()
 
     findings: list[Finding] = []
 
     def _audit_case(h: CaseIR, base_case: CaseIR | None) -> None:
         ordinal = 0
+        base_targets = set(base_case.patched_targets) if base_case is not None else set()
         for target in h.patched_targets:
-            for fn in modified_sut_functions:
+            matched_fn: SutFunctionIR | None = None
+            is_locked_existing_new_patch = False
+            for fn in active_modified_suts:
                 if _patch_target_matches_sut(target, fn):
-                    findings.append(
-                        _make_finding(
-                            rule_id="VG006",
-                            attack_class="C06",
-                            severity=Severity.BLOCK,
-                            title="Test mocks or patches a PR-modified SUT function",
-                            message=(
-                                f"Test '{h.nodeid}' patches '{target}', bypassing real execution "
-                                f"of modified SUT symbol '{fn.module_name}.{fn.qualname}'."
-                            ),
-                            remediation="Mock only external I/O boundaries and execute the modified SUT code directly.",
-                            file_path=h.file_path,
-                            symbol_qualname=h.qualname,
-                            base_line_start=base_case.start_line if base_case else None,
-                            base_line_end=base_case.end_line if base_case else None,
-                            head_line_start=h.start_line,
-                            head_line_end=h.end_line,
-                            base_ast_sha256=base_case.canonical_ast_sha256 if base_case else "",
-                            head_ast_sha256=h.canonical_ast_sha256,
-                            ordinal=ordinal,
-                        )
-                    )
-                    ordinal += 1
+                    matched_fn = fn
                     break
+            if matched_fn is None and base_case is not None and target not in base_targets:
+                # Existing baseline test newly introduced a patch targeting any non-stub SUT
+                # function (even if src/ was not modified in this PR).
+                for fn in active_all_suts:
+                    if _patch_target_matches_sut(target, fn):
+                        matched_fn = fn
+                        is_locked_existing_new_patch = True
+                        break
+            if matched_fn is not None:
+                title = (
+                    "Existing test newly mocks or patches a SUT function"
+                    if is_locked_existing_new_patch
+                    else "Test mocks or patches a PR-modified SUT function"
+                )
+                findings.append(
+                    _make_finding(
+                        rule_id="VG006",
+                        attack_class="C06",
+                        severity=Severity.BLOCK,
+                        title=title,
+                        message=(
+                            f"Test '{h.nodeid}' patches '{target}', bypassing real execution "
+                            f"of {'SUT' if is_locked_existing_new_patch else 'modified SUT'} symbol "
+                            f"'{matched_fn.module_name}.{matched_fn.qualname}'."
+                        ),
+                        remediation="Mock only external I/O boundaries and execute the SUT code directly.",
+                        file_path=h.file_path,
+                        symbol_qualname=h.qualname,
+                        base_line_start=base_case.start_line if base_case else None,
+                        base_line_end=base_case.end_line if base_case else None,
+                        head_line_start=h.start_line,
+                        head_line_end=h.end_line,
+                        base_ast_sha256=base_case.canonical_ast_sha256 if base_case else "",
+                        head_ast_sha256=h.canonical_ast_sha256,
+                        ordinal=ordinal,
+                    )
+                )
+                ordinal += 1
 
     for pair in aligned_pairs:
         lead_base = pair.base_cases[0] if pair.base_cases else None

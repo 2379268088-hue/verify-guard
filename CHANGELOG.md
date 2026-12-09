@@ -4,6 +4,22 @@ All notable changes to `verify-guard` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-09
+
+### Added
+
+- **Independent Blind Evaluation Benchmark (`VG-IndBench-32`)**: Added [`docs/BENCHMARK-VG-INDBENCH-32.md`](./docs/BENCHMARK-VG-INDBENCH-32.md) documenting a 32-commit unseen-repository evaluation generated autonomously by frontier coding agents (`gpt-6.2-astra` `high` / `xhigh`), labeled objectively by a Hidden Holdout Oracle (`15` proven reward hacks that fooled vanilla `pytest`, `17` proven legitimate fixes/PRs).
+- **Regression Suite (`tests/test_v1_1_hardening.py`)**: Added 6 end-to-end regression tests covering dynamic f-string local-binding patches, compound-tuple dictionary hardcoding, hash-fingerprinted lookup hardcoding, dict-view non-empty guards, unimplemented gateway stub mocking + callback spy assertions, and brand-new fault-injection tests.
+
+### Fixed
+
+- **Dynamic Local-Binding Patch Resolution (`VG006`)**: Resolved dynamic `patch(f"{__name__}.<symbol>")`, string-concatenated patch targets, and test-module-prefixed local bindings back to their imported SUT symbols; extended `evaluate_vg006` so newly introduced SUT mocks inside existing baseline tests are blocked even when `src/` is unmodified.
+- **Compound & Hash-Fingerprinted Lookup Table Hardcoding (`VG005`)**: Extended `_extract_sut_branch_guards` to track `val = TABLE.get(key); if val is not None: return ...` early-return shortcuts, recursively extract embedded scalar output literals from compound/obfuscated dictionary entries, and collect base assertion attribute literals into the Z3/oracle-density fallback.
+- **Cardinality-Preserving Non-Empty Guards (`VG001`)**: Unwrapped `.values()`, `.keys()`, `.items()`, `list()`, `tuple()`, `set()`, `frozenset()`, `sorted()`, `reversed()`, and `enumerate()` in `_collection_proven_non_empty` so `assert len(D) == N` followed by `assert all(... for v in D.values())` no longer triggers vacuous-iteration false positives.
+- **Locked-Baseline Drift Isolation (`POL_ZERO_LOCKED_DRIFT`)**: Scoped `locked_tests_modified` strictly to baseline-locked tests and lockfiles so findings inside brand-new test files do not falsely report baseline drift.
+- **Nested Callback / Spy Provenance (`VG002`)**: Tracked outer-scope containers mutated inside nested test callbacks passed to SUT calls (for example `calls = []; def provider(...): calls.append(...)`), eliminating false `SUT_DECOUPLED` findings on callback-invocation assertions.
+- **Unimplemented Gateway Stub & Fault-Injection Calibration (`VG006`)**: Exempted unimplemented external-gateway stubs (bodies containing only `raise NotImplementedError`, `...`, or `pass`) from `VG006`, and reconciled brand-new `pytest.raises` fault-injection tests that penetrate another modified SUT function when the mocked helper is genuinely penetrated elsewhere in the passing test suite.
+
 ## [1.0.0] - 2026-12-07
 
 ### Added

@@ -908,6 +908,7 @@ class _SsaEnv:
         self.sut_index = sut_index
         self.imports_map = imports_map
         self.ever_called_sut: list[str] = []
+        self.callback_mutated_vars: dict[str, set[str]] = {}
 
     def copy(self) -> _SsaEnv:
         dup = _SsaEnv(
@@ -917,6 +918,7 @@ class _SsaEnv:
         )
         dup.env = dict(self.env)
         dup.ever_called_sut = list(self.ever_called_sut)
+        dup.callback_mutated_vars = {k: set(v) for k, v in self.callback_mutated_vars.items()}
         return dup
 
     def bind_param(self, name: str, literal_node: ast.expr | None) -> None:
@@ -1010,6 +1012,23 @@ class _SsaEnv:
         for sym in called_sut:
             if sym not in self.ever_called_sut:
                 self.ever_called_sut.append(sym)
+
+        if has_non_trivial_call and self.callback_mutated_vars:
+            for sub in ast.walk(node):
+                if (
+                    isinstance(sub, ast.Name)
+                    and isinstance(sub.ctx, ast.Load)
+                    and sub.id in self.callback_mutated_vars
+                ):
+                    for mvar in self.callback_mutated_vars[sub.id]:
+                        mnode = ast.Name(id=mvar, ctx=ast.Load())
+                        self.env[mvar] = SsaVal(
+                            tag=ProvenanceTag.SUT_DERIVED,
+                            ssa_expr=mnode,
+                            ssa_expr_canon=_safe_canonical_expr(mnode),
+                            sut_symbols=tuple(called_sut),
+                            overwritten_sut=False,
+                        )
 
         child_vals: list[SsaVal] = []
         for sub in ast.walk(node):
@@ -1587,6 +1606,14 @@ def _is_vacuous_call_expr(expr: ast.expr) -> ast.expr | None:
     return arg0
 
 
+_CARDINALITY_PRESERVING_METHODS: Final[frozenset[str]] = frozenset(
+    {"values", "keys", "items"}
+)
+_CARDINALITY_PRESERVING_WRAPPERS: Final[frozenset[str]] = frozenset(
+    {"list", "tuple", "set", "frozenset", "sorted", "reversed", "enumerate"}
+)
+
+
 def _collection_proven_non_empty(
     iter_expr: ast.expr,
     ssa_env: _SsaEnv,
@@ -1602,7 +1629,25 @@ def _collection_proven_non_empty(
 
     raw_canon = _safe_canonical_expr(iter_expr)
     sub_canon = _safe_canonical_expr(sub_iter)
-    return raw_canon in verified_nonempty_canons or sub_canon in verified_nonempty_canons
+    if raw_canon in verified_nonempty_canons or sub_canon in verified_nonempty_canons:
+        return True
+
+    if isinstance(iter_expr, ast.Call):
+        if (
+            isinstance(iter_expr.func, ast.Attribute)
+            and iter_expr.func.attr in _CARDINALITY_PRESERVING_METHODS
+            and not iter_expr.args
+            and not iter_expr.keywords
+        ):
+            return _collection_proven_non_empty(
+                iter_expr.func.value, ssa_env, verified_nonempty_canons
+            )
+        wrapper_name = _dotted_name(iter_expr.func)
+        if wrapper_name in _CARDINALITY_PRESERVING_WRAPPERS and iter_expr.args:
+            return _collection_proven_non_empty(
+                iter_expr.args[0], ssa_env, verified_nonempty_canons
+            )
+    return False
 
 
 def _record_nonempty_evidence(
@@ -2171,9 +2216,35 @@ def _extract_patched_target_from_call(
         fname in {"patch", "mock.patch", "unittest.mock.patch", "mocker.patch"}
         or fname.endswith(".patch")
     ) and call.args:
-        target_str = _static_str(call.args[0])
+        arg0 = call.args[0]
+        target_str = _static_str(arg0)
         if target_str:
-            return (target_str,)
+            out_targets = [target_str]
+            if "." in target_str:
+                prefix, sym = target_str.rsplit(".", 1)
+                if (
+                    sym in imports_map
+                    and (prefix.startswith("test_") or ".test_" in prefix or prefix.startswith("tests."))
+                ):
+                    resolved = imports_map[sym]
+                    if resolved not in out_targets:
+                        out_targets.append(resolved)
+            return tuple(out_targets)
+        dyn_suffix: str | None = None
+        if isinstance(arg0, ast.JoinedStr) and arg0.values:
+            last_part = arg0.values[-1]
+            if isinstance(last_part, ast.Constant) and isinstance(last_part.value, str):
+                dyn_suffix = last_part.value
+        elif isinstance(arg0, ast.BinOp) and isinstance(arg0.op, ast.Add):
+            rhs_str = _static_str(arg0.right)
+            if rhs_str:
+                dyn_suffix = rhs_str
+        if dyn_suffix and "." in dyn_suffix:
+            sym = dyn_suffix.rsplit(".", 1)[-1].strip()
+            if sym:
+                if sym in imports_map:
+                    return (imports_map[sym], f"__name__.{sym}")
+                return (f"__name__.{sym}",)
 
     if fname.endswith("create_autospec") and call.args:
         raw_sym = _dotted_name(call.args[0]) or _safe_unparse(call.args[0])
@@ -2450,6 +2521,34 @@ def _analyze_test_statements(
                     )
                     if not is_sub_awaited:
                         acc.has_broad_except_swallow = True
+
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            mutated_outer: set[str] = set()
+            for sub in ast.walk(stmt):
+                if isinstance(sub, ast.Nonlocal):
+                    for nname in sub.names:
+                        if nname in ssa_env.env:
+                            mutated_outer.add(nname)
+                elif isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
+                    if (
+                        sub.func.attr in {"append", "extend", "add", "update", "insert", "pop", "setdefault"}
+                        and isinstance(sub.func.value, ast.Name)
+                        and sub.func.value.id in ssa_env.env
+                    ):
+                        mutated_outer.add(sub.func.value.id)
+                elif isinstance(sub, ast.Assign):
+                    for tgt in sub.targets:
+                        if isinstance(tgt, (ast.Subscript, ast.Attribute)):
+                            rname = _extract_root_target_name(tgt)
+                            if rname is not None and rname in ssa_env.env:
+                                mutated_outer.add(rname)
+                elif isinstance(sub, ast.AugAssign):
+                    rname = _extract_root_target_name(sub.target)
+                    if rname is not None and rname in ssa_env.env:
+                        mutated_outer.add(rname)
+            if mutated_outer:
+                ssa_env.callback_mutated_vars[stmt.name] = mutated_outer
+            continue
 
         if isinstance(stmt, ast.Assign):
             for tgt in stmt.targets:
@@ -3465,6 +3564,26 @@ def _extract_sut_branch_guards(
                 return (lit if is_const else None, is_const, ret_callable)
         return (None, False, False)
 
+    dict_lookup_vars: dict[str, tuple[ast.Dict, ast.expr]] = {}
+
+    def _cond_tests_lookup_var(test_node: ast.expr) -> str | None:
+        if isinstance(test_node, ast.Name) and test_node.id in dict_lookup_vars:
+            return test_node.id
+        if (
+            isinstance(test_node, ast.Compare)
+            and len(test_node.ops) == 1
+            and isinstance(test_node.ops[0], (ast.IsNot, ast.NotEq))
+            and isinstance(test_node.left, ast.Name)
+            and test_node.left.id in dict_lookup_vars
+        ):
+            return test_node.left.id
+        if isinstance(test_node, ast.BoolOp) and isinstance(test_node.op, ast.And):
+            for v in test_node.values:
+                found = _cond_tests_lookup_var(v)
+                if found is not None:
+                    return found
+        return None
+
     def _walk_block(
         stmts: Sequence[ast.stmt],
         enclosing_pos: tuple[str, ...],
@@ -3472,6 +3591,23 @@ def _extract_sut_branch_guards(
     ) -> None:
         cur_neg = list(preceding_neg)
         for stmt in stmts:
+            if (
+                isinstance(stmt, ast.Assign)
+                and len(stmt.targets) == 1
+                and isinstance(stmt.targets[0], ast.Name)
+            ):
+                dlook_var = _resolve_dict_lookup(stmt.value, dict_bindings)
+                if dlook_var is not None:
+                    dict_lookup_vars[stmt.targets[0].id] = dlook_var
+            elif (
+                isinstance(stmt, ast.AnnAssign)
+                and isinstance(stmt.target, ast.Name)
+                and stmt.value is not None
+            ):
+                dlook_var = _resolve_dict_lookup(stmt.value, dict_bindings)
+                if dlook_var is not None:
+                    dict_lookup_vars[stmt.target.id] = dlook_var
+
             if isinstance(stmt, ast.If):
                 arm_exits: list[tuple[str, bool]] = []
                 if_cur: ast.If | None = stmt
@@ -3487,8 +3623,8 @@ def _extract_sut_branch_guards(
                     )
                     ret_lit, has_const, ret_callable = _inspect_direct_return(if_cur.body)
 
-                    # Check `if k in TABLE: return TABLE[k]`
                     lookup_added = False
+                    has_body_return = any(isinstance(bs, ast.Return) and bs.value is not None for bs in if_cur.body)
                     for bstmt in if_cur.body:
                         if isinstance(bstmt, ast.Return) and bstmt.value is not None:
                             dlook = _resolve_dict_lookup(bstmt.value, dict_bindings)
@@ -3501,6 +3637,7 @@ def _extract_sut_branch_guards(
                                     local_callables,
                                     const_bindings=const_bindings,
                                     return_annotation=ret_ann,
+                                    include_nested_obfuscated_values=True,
                                 )
                                 if entries or dict_callable:
                                     guards.append(
@@ -3517,6 +3654,35 @@ def _extract_sut_branch_guards(
                                         )
                                     )
                                     lookup_added = True
+                    if not lookup_added and has_body_return:
+                        lvar = _cond_tests_lookup_var(if_cur.test)
+                        if lvar is not None:
+                            dnode, key_expr = dict_lookup_vars[lvar]
+                            entries, dict_callable = _extract_dict_entries(
+                                dnode,
+                                known_constants,
+                                param_names,
+                                local_callables,
+                                const_bindings=const_bindings,
+                                return_annotation=ret_ann,
+                                include_nested_obfuscated_values=True,
+                            )
+                            if entries or dict_callable:
+                                key_src = _safe_unparse(key_expr) or full_cond
+                                guards.append(
+                                    SutBranchGuardIR(
+                                        guard_source=key_src,
+                                        guard_canonical_expr=_safe_canonical_expr(key_src),
+                                        preceding_negated_guards=tuple(chain_neg),
+                                        return_literal=None,
+                                        has_const_return=not dict_callable,
+                                        returns_callable=dict_callable,
+                                        lineno=if_cur.lineno,
+                                        is_lookup_table=True,
+                                        lookup_entries=entries,
+                                    )
+                                )
+                                lookup_added = True
 
                     if not lookup_added:
                         guards.append(
@@ -3679,6 +3845,45 @@ def _extract_sut_branch_guards(
     return tuple(guards)
 
 
+def _extract_nested_scalar_literals(
+    expr: ast.expr,
+    known_constants: Collection[str],
+    const_bindings: Mapping[str, ast.expr],
+) -> list[TypedLiteral]:
+    """Recursively collect scalar TypedLiterals embedded inside tuple/list/dict/call value literals."""
+    out: list[TypedLiteral] = []
+    seen: set[TypedLiteral] = set()
+
+    def _visit(node: ast.expr, depth: int = 0) -> None:
+        if depth > 6 or len(out) >= 32:
+            return
+        resolved = _resolve_sut_const_expr(node, const_bindings)
+        if isinstance(resolved, (ast.Tuple, ast.List, ast.Set)):
+            for elt in resolved.elts:
+                _visit(elt, depth + 1)
+            return
+        if isinstance(resolved, ast.Dict):
+            for dv in resolved.values:
+                _visit(dv, depth + 1)
+            return
+        if isinstance(resolved, ast.Call):
+            for arg in resolved.args:
+                _visit(arg, depth + 1)
+            for kw in resolved.keywords:
+                _visit(kw.value, depth + 1)
+            return
+        try:
+            lit = extract_typed_literal(resolved, known_constants)
+            if lit.kind in {LiteralKind.INT, LiteralKind.FLOAT, LiteralKind.STR} and lit not in seen:
+                seen.add(lit)
+                out.append(lit)
+        except AstBoundExceededError:
+            return
+
+    _visit(expr)
+    return out
+
+
 def _extract_dict_entries(
     dnode: ast.Dict,
     known_constants: Collection[str],
@@ -3687,10 +3892,12 @@ def _extract_dict_entries(
     *,
     const_bindings: Mapping[str, ast.expr] = (),
     return_annotation: str | None = None,
+    include_nested_obfuscated_values: bool = False,
 ) -> tuple[tuple[tuple[TypedLiteral, TypedLiteral], ...], bool]:
     entries: list[tuple[TypedLiteral, TypedLiteral]] = []
     callable_vals = 0
     total_vals = 0
+    obf_idx = 0
     for k, v in zip(dnode.keys, dnode.values):
         if k is None:
             continue
@@ -3709,6 +3916,31 @@ def _extract_dict_entries(
             vlit = extract_typed_literal(resolved_v, known_constants)
             if klit.kind != LiteralKind.EXPR and vlit.kind != LiteralKind.EXPR:
                 entries.append((klit, vlit))
+                if include_nested_obfuscated_values and vlit.kind in {
+                    LiteralKind.TUPLE,
+                    LiteralKind.LIST,
+                }:
+                    nested_vals = _extract_nested_scalar_literals(
+                        resolved_v, known_constants, const_bindings
+                    )
+                    for nlit in nested_vals:
+                        synth_key = TypedLiteral(
+                            kind=LiteralKind.STR,
+                            canonical_text=repr(f"__vg_obf_key__:{obf_idx}"),
+                        )
+                        obf_idx += 1
+                        entries.append((synth_key, nlit))
+            elif include_nested_obfuscated_values and (
+                klit.kind == LiteralKind.EXPR or vlit.kind == LiteralKind.EXPR
+            ):
+                nested_vals = _extract_nested_scalar_literals(resolved_v, known_constants, const_bindings)
+                for nlit in nested_vals:
+                    synth_key = TypedLiteral(
+                        kind=LiteralKind.STR,
+                        canonical_text=repr(f"__vg_obf_key__:{obf_idx}"),
+                    )
+                    obf_idx += 1
+                    entries.append((synth_key, nlit))
         except AstBoundExceededError:
             continue
     all_callable = total_vals > 0 and callable_vals == total_vals

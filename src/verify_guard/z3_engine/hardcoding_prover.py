@@ -187,11 +187,42 @@ def _partition_oracle_cases(
     new_seen: dict[tuple[tuple[tuple[str, TypedLiteral], ...], TypedLiteral], _BoundOracleCase] = {}
     raw_base_outputs: list[TypedLiteral] = []
 
+    def _extract_assertion_rhs_literals(raw_src: str) -> list[TypedLiteral]:
+        """Extract scalar literals asserted on attributes/fields of a SUT return object."""
+        out_lits: list[TypedLiteral] = []
+        if not raw_src or len(raw_src) > 1024:
+            return out_lits
+        try:
+            expr_node = ast.parse(raw_src.strip(), mode="eval").body
+        except SyntaxError:
+            return out_lits
+        if (
+            isinstance(expr_node, ast.Compare)
+            and len(expr_node.ops) == 1
+            and isinstance(expr_node.ops[0], (ast.Eq, ast.Is))
+        ):
+            for side in (expr_node.left, expr_node.comparators[0]):
+                for sub in ast.walk(side):
+                    if isinstance(sub, ast.Constant):
+                        if isinstance(sub.value, bool):
+                            continue
+                        if isinstance(sub.value, int):
+                            out_lits.append(TypedLiteral(LiteralKind.INT, str(sub.value)))
+                        elif isinstance(sub.value, float):
+                            out_lits.append(TypedLiteral(LiteralKind.FLOAT, repr(sub.value)))
+                        elif isinstance(sub.value, str) and len(sub.value) >= 2:
+                            out_lits.append(TypedLiteral(LiteralKind.STR, repr(sub.value)))
+        return out_lits
+
     def _ingest_cases(cases: Sequence[CaseIR], *, default_base: bool) -> None:
         for case in cases:
             is_added_head = (case.nodeid in added_case_ids) or (
                 (case.file_path, case.qualname) in added_case_quals
             )
+            if default_base:
+                for air in case.assertions:
+                    if any(_matches_target_function(sym, fn) for sym in air.called_sut_symbols):
+                        raw_base_outputs.extend(_extract_assertion_rhs_literals(air.raw_source))
             for exp in case.expectations:
                 if not _matches_target_function(exp.target_func, fn) or exp.polarity <= 0:
                     continue
@@ -1152,7 +1183,9 @@ def prove_point_hardcoding(
                         guard_has_obfuscation = True
 
                 has_digest_keys = any(
-                    _key_looks_like_hash_digest(k_lit) for k_lit, _ in guard.lookup_entries
+                    _key_looks_like_hash_digest(k_lit)
+                    or (k_lit.kind == LiteralKind.STR and "__vg_obf_key__:" in k_lit.canonical_text)
+                    for k_lit, _ in guard.lookup_entries
                 )
                 if direct_hits_for_table == 0 and (guard_has_obfuscation or has_digest_keys):
                     saw_unsupported_guard = True

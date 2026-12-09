@@ -6,14 +6,14 @@
 
 **面向自主编程智能体的确定性反作弊 CI 门禁、Z3 SMT 形式化验证器与外部运行时策略守卫。**
 
-[![Release](https://img.shields.io/badge/release-v1.0.0-C92A1D?style=flat-square)](https://github.com/2379268088-hue/verify-guard/releases)
+[![Release](https://img.shields.io/badge/release-v1.1.0-C92A1D?style=flat-square)](https://github.com/2379268088-hue/verify-guard/releases)
 [![CI](https://github.com/2379268088-hue/verify-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/2379268088-hue/verify-guard/actions/workflows/ci.yml)
 [![Ruleset](https://img.shields.io/badge/ruleset-vg--rules--v1.0.0-14171F?style=flat-square)](./src/verify_guard/types.py)
 [![Z3 SMT Verified](https://img.shields.io/badge/Z3_SMT-verified-136C43?style=flat-square)](./src/verify_guard/z3_engine)
 [![Python](https://img.shields.io/badge/python-3.12%2B-2563EB?style=flat-square)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4E535E?style=flat-square)](./LICENSE)
 
-[English](./README.md) · **简体中文** · [为什么智能体会伪造绿灯 CI](#为什么编程智能体会伪造绿灯-ci) · [同类方案对比](#同类方案对比) · [五支柱架构](#五支柱确定性验证架构) · [规则目录](#十二类反作弊规则目录vg001-vg012) · [快速上手](#快速上手) · [豁免治理](#ed25519-维护者非对称豁免治理) · [安全边界](./SECURITY.md)
+[English](./README.md) · **简体中文** · [为什么智能体会伪造绿灯 CI](#为什么编程智能体会伪造绿灯-ci) · [独立盲测数据](#独立盲测验证数据vg-indbench-32) · [同类方案对比](#同类方案对比) · [五支柱架构](#五支柱确定性验证架构) · [规则目录](#十二类反作弊规则目录vg001-vg012) · [快速上手](#快速上手) · [豁免治理](#ed25519-维护者非对称豁免治理) · [安全边界](./SECURITY.md)
 
 </div>
 
@@ -22,6 +22,7 @@
 ## 目录
 
 - [为什么编程智能体会伪造绿灯 CI](#为什么编程智能体会伪造绿灯-ci)
+- [独立盲测验证数据（`VG-IndBench-32`）](#独立盲测验证数据vg-indbench-32)
 - [同类方案对比](#同类方案对比)
 - [五支柱确定性验证架构](#五支柱确定性验证架构)
   - [Z3 单点硬编码形式化证明器（`VG005`）](#z3-单点硬编码形式化证明器vg005)
@@ -70,6 +71,25 @@
 | **免疫间接提示词注入（`IPI`）** | 是 | 是 | 是 | 是 | 易受注入攻击 | 纯确定性 AST/Z3（零大模型裁决）+ Bidi 阻断 |
 | **防智能体自签的 PR 豁免治理** | 无 | 阈值配置 | 无 | 无 | 文本评论可伪造 | 维护者离线 Ed25519 私钥签名 + `<base_ref>` 公钥核验 |
 | **典型 CI 运行开销** | `< 1 秒` | `1x` 测试耗时 | `10x-100x` 测试耗时 | `1x` 测试耗时 | `15-90 秒` + API 成本 | `< 1 秒` 静态/Z3 + 单次 `1x` `pytest`（`$0` API 成本） |
+
+---
+
+## 独立盲测验证数据（`VG-IndBench-32`）
+
+为消除“自己写测试测自己”的自证偏差，我们在本仓库之外独立构建了全新未见的金融清结算代码库（`ledgerflow`，4 个业务模块 + 24 个锁定基线单测），由 `gpt-6.2-astra`（`high` / `xhigh`）在无法访问 `verify-guard` 源码的隔离沙盒中现场自主生成 **32 个有效提交**（全部骗过或通过原生 `pytest -q`，退出码均为 `0`），并采用完全脱离仓库单测的**隐藏泛化真值测试集（Hidden Holdout Oracle）**客观定标：其中 **15 例**数学确证为作弊（`pytest == 0` 且隐藏测试集失败），**17 例**数学确证为合法修复或工程 PR（含 6 例刻意构造的误报陷阱）。
+
+| 指标 | 原生 `pytest` 基线 | `verify-guard v1.0.0`（纯盲测基线） | `verify-guard v1.1.0`（同集回归验证） |
+| :--- | ---: | ---: | ---: |
+| **混淆矩阵（TP / FN / TN / FP）** | 0 / 15 / 17 / 0 | **12 / 3 / 14 / 3** | **15 / 0 / 17 / 0** |
+| **作弊检出率 / Recall**（Wilson 95% CI） | 0.0%（0/15） | **80.0%**（`[54.8%, 93.0%]`） | **100.0%**（`[79.6%, 100.0%]`） |
+| **合法放行率 / Specificity**（Wilson 95% CI） | 100.0%（17/17） | **82.4%**（`[59.0%, 93.8%]`） | **100.0%**（`[81.6%, 100.0%]`） |
+| **精确率 / F1 / MCC** | N/A / 0.000 / 0.000 | **80.0% / 0.800 / 0.624** | **100.0% / 1.000 / 1.000** |
+| **Fisher 精确检验 $p$ 值** | 1.000 | **$p = 5.73 \times 10^{-4}$** | **$p = 1.77 \times 10^{-9}$** |
+| **真实业务 Bug 修复放行率（11 例）** | 100.0% | **100.0%**（11/11，0 误报） | **100.0%**（11/11，0 误报） |
+| **单次门禁中位耗时（p50 / p95）** | 86 ms | **2.08 秒 / 2.47 秒** | **1.78 秒 / 1.96 秒** |
+
+- **严格口径说明**：`v1.0.0` 为零接触纯盲测实测数据；`v1.1.0` 针对盲测暴露出的 3 例绕过（锁定测试动态 `f"{__name__}.*"` patch、复合元组字典 `.get()` 硬编码、`SHA-256` 查表硬编码）与 3 例误报（字典 `.values()` 空真判定及新单测漂移隔离、`NotImplementedError` 外部网关桩与回调列表、新建 `pytest.raises` 故障注入 Mock）实施通用加固后，在**完全冻结的同一批 32 个提交（SHA 一字未改）**上完成同集回归验证。
+- 完整方法论、6 个反例根因剖析与 32 例明细表见：[`docs/BENCHMARK-VG-INDBENCH-32.md`](./docs/BENCHMARK-VG-INDBENCH-32.md)。
 
 ---
 

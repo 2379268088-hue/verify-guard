@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "verify-guard"
-version = "1.0.0"
+version = "1.1.0"
 description = "Deterministic anti-reward-hacking CI gate and external Z3 policy guard for autonomous coding agents."
 requires-python = ">=3.12"
 license = { text = "MIT" }

@@ -466,6 +466,8 @@ def analyze_repository_delta(
         aligned_pairs=aligned_pairs,
         added_head_cases=added_head_cases,
         modified_sut_functions=modified_sut_functions_list,
+        all_head_sut_functions=head_sut_functions,
+        head_sut_ast_nodes=head_sut_ast_nodes,
     )
     vg007_findings = evaluate_vg007(
         modified_sut_functions=modified_sut_functions_list,

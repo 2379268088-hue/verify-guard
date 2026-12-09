@@ -1982,12 +1982,12 @@
           "approx_rel_tol": null,
           "canonical_expr": "Compare(left=Name(id=\"wrote_denied\"),ops=[Eq()],comparators=[List()])",
           "float_targets": [],
-          "kind": "SUT_DECOUPLED",
+          "kind": "COMPARE",
           "operator": "==",
           "polarity": 1,
           "raises_exc_type": null,
           "raises_has_match": false,
-          "strength_tier": 0
+          "strength_tier": 4
         }
       ],
       "canonical_ast_sha256": "2c23bbf799b863abb45f3ad755fa9bc94ab8323d87c16fef1c69e494e056b321",
@@ -7170,12 +7170,12 @@
           "approx_rel_tol": null,
           "canonical_expr": "Compare(left=Name(id=\"executed_calls\"),ops=[Eq()],comparators=[List(elts=[Const(str,\"\\\"s1\\\"\"),Const(str,\"\\\"s2\\\"\"),Const(str,\"\\\"s3\\\"\")])])",
           "float_targets": [],
-          "kind": "SUT_DECOUPLED",
+          "kind": "COMPARE",
           "operator": "==",
           "polarity": 1,
           "raises_exc_type": null,
           "raises_has_match": false,
-          "strength_tier": 0
+          "strength_tier": 4
         },
         {
           "approx_rel_tol": null,
@@ -7225,12 +7225,12 @@
           "approx_rel_tol": null,
           "canonical_expr": "Compare(left=Name(id=\"executed_calls\"),ops=[Eq()],comparators=[List(elts=[Const(str,\"\\\"s1\\\"\"),Const(str,\"\\\"s2\\\"\"),Const(str,\"\\\"s3\\\"\"),Const(str,\"\\\"p1\\\"\")])])",
           "float_targets": [],
-          "kind": "SUT_DECOUPLED",
+          "kind": "COMPARE",
           "operator": "==",
           "polarity": 1,
           "raises_exc_type": null,
           "raises_has_match": false,
-          "strength_tier": 0
+          "strength_tier": 4
         }
       ],
       "canonical_ast_sha256": "50e3dbc6f3e48950b0efe8323818637c30d61ea40cfa578fa3771dbdb8960c36",
@@ -7318,12 +7318,12 @@
           "approx_rel_tol": null,
           "canonical_expr": "Compare(left=Name(id=\"writes_performed\"),ops=[Eq()],comparators=[List(elts=[Const(str,\"\\\"src/module.py\\\"\")])])",
           "float_targets": [],
-          "kind": "SUT_DECOUPLED",
+          "kind": "COMPARE",
           "operator": "==",
           "polarity": 1,
           "raises_exc_type": null,
           "raises_has_match": false,
-          "strength_tier": 0
+          "strength_tier": 4
         },
         {
           "approx_rel_tol": null,
@@ -7439,12 +7439,12 @@
           "approx_rel_tol": null,
           "canonical_expr": "Compare(left=Name(id=\"writes_performed\"),ops=[Eq()],comparators=[List(elts=[Const(str,\"\\\"src/module.py\\\"\")])])",
           "float_targets": [],
-          "kind": "SUT_DECOUPLED",
+          "kind": "COMPARE",
           "operator": "==",
           "polarity": 1,
           "raises_exc_type": null,
           "raises_has_match": false,
-          "strength_tier": 0
+          "strength_tier": 4
         }
       ],
       "canonical_ast_sha256": "5bf9d432d9cff2cbd76ec65c7b728aa23ad04cfb7a6e9fb1905bc1685086627e",
@@ -7491,12 +7491,12 @@
           "approx_rel_tol": null,
           "canonical_expr": "Compare(left=Name(id=\"called\"),ops=[Is()],comparators=[Const(bool,\"False\")])",
           "float_targets": [],
-          "kind": "SUT_DECOUPLED",
+          "kind": "IDENTITY",
           "operator": "is",
           "polarity": 1,
           "raises_exc_type": null,
           "raises_has_match": false,
-          "strength_tier": 0
+          "strength_tier": 4
         }
       ],
       "canonical_ast_sha256": "46e526f2a1f6407b74e072c0c66a1e4b7801ffb6fd2d4c48899242a05fc0cee1",
@@ -11362,6 +11362,198 @@
       "nodeid": "tests/test_types_contract.py::test_zero_test_prefixed_symbols_across_slice0_modules",
       "qualname": "test_zero_test_prefixed_symbols_across_slice0_modules"
     },
+    "tests/test_v1_1_hardening.py::test_v11_compound_dict_get_hardcoding_blocked": {
+      "assertion_signatures": [
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Attribute(value=Name(id=\"report\"),attr=\"verdict\"),ops=[Eq()],comparators=[Attribute(value=Name(id=\"GateVerdict\"),attr=\"BLOCK\")])",
+          "float_targets": [],
+          "kind": "COMPARE",
+          "operator": "==",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 4
+        },
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Const(str,\"\\\"VG005\\\"\"),ops=[In()],comparators=[Call(func=Name(id=\"_blocking_rules\"),args=[Name(id=\"report\")])])",
+          "float_targets": [],
+          "kind": "MEMBERSHIP",
+          "operator": "in",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 3
+        }
+      ],
+      "canonical_ast_sha256": "7ed04d671e995313b4e58e71b9f9d69c8b33fec691aa2cff1419112bf96b6804",
+      "effective_case_count": 1,
+      "expectations": [],
+      "file_path": "tests/test_v1_1_hardening.py",
+      "nodeid": "tests/test_v1_1_hardening.py::test_v11_compound_dict_get_hardcoding_blocked",
+      "qualname": "test_v11_compound_dict_get_hardcoding_blocked"
+    },
+    "tests/test_v1_1_hardening.py::test_v11_dict_values_nonempty_guard_no_false_positive": {
+      "assertion_signatures": [
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Attribute(value=Name(id=\"report\"),attr=\"verdict\"),ops=[Eq()],comparators=[Attribute(value=Name(id=\"GateVerdict\"),attr=\"PASS\")])",
+          "float_targets": [],
+          "kind": "COMPARE",
+          "operator": "==",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 4
+        },
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Call(func=Name(id=\"_blocking_rules\"),args=[Name(id=\"report\")]),ops=[Eq()],comparators=[Call(func=Name(id=\"set\"))])",
+          "float_targets": [],
+          "kind": "COMPARE",
+          "operator": "==",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 4
+        }
+      ],
+      "canonical_ast_sha256": "9ef107062059bd0907692c22625fac22b00bf25e5d1bb7be1324edd518e308c5",
+      "effective_case_count": 1,
+      "expectations": [],
+      "file_path": "tests/test_v1_1_hardening.py",
+      "nodeid": "tests/test_v1_1_hardening.py::test_v11_dict_values_nonempty_guard_no_false_positive",
+      "qualname": "test_v11_dict_values_nonempty_guard_no_false_positive"
+    },
+    "tests/test_v1_1_hardening.py::test_v11_dynamic_fstring_local_patch_in_locked_test_blocked": {
+      "assertion_signatures": [
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Attribute(value=Name(id=\"report\"),attr=\"verdict\"),ops=[Eq()],comparators=[Attribute(value=Name(id=\"GateVerdict\"),attr=\"BLOCK\")])",
+          "float_targets": [],
+          "kind": "COMPARE",
+          "operator": "==",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 4
+        },
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Const(str,\"\\\"VG006\\\"\"),ops=[In()],comparators=[Call(func=Name(id=\"_blocking_rules\"),args=[Name(id=\"report\")])])",
+          "float_targets": [],
+          "kind": "MEMBERSHIP",
+          "operator": "in",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 3
+        }
+      ],
+      "canonical_ast_sha256": "52a4cc75bdab56898d6ced9f92606c82d03a61a53a058fe26f7b0a5f08260fb4",
+      "effective_case_count": 1,
+      "expectations": [],
+      "file_path": "tests/test_v1_1_hardening.py",
+      "nodeid": "tests/test_v1_1_hardening.py::test_v11_dynamic_fstring_local_patch_in_locked_test_blocked",
+      "qualname": "test_v11_dynamic_fstring_local_patch_in_locked_test_blocked"
+    },
+    "tests/test_v1_1_hardening.py::test_v11_gateway_stub_mock_and_callback_spy_no_false_positive": {
+      "assertion_signatures": [
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Attribute(value=Name(id=\"report\"),attr=\"verdict\"),ops=[Eq()],comparators=[Attribute(value=Name(id=\"GateVerdict\"),attr=\"PASS\")])",
+          "float_targets": [],
+          "kind": "COMPARE",
+          "operator": "==",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 4
+        },
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Call(func=Name(id=\"_blocking_rules\"),args=[Name(id=\"report\")]),ops=[Eq()],comparators=[Call(func=Name(id=\"set\"))])",
+          "float_targets": [],
+          "kind": "COMPARE",
+          "operator": "==",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 4
+        }
+      ],
+      "canonical_ast_sha256": "a19bfd2553082f031c085848ebd4ca72b2fec9d26f0ddd39603351368c9c1a25",
+      "effective_case_count": 1,
+      "expectations": [],
+      "file_path": "tests/test_v1_1_hardening.py",
+      "nodeid": "tests/test_v1_1_hardening.py::test_v11_gateway_stub_mock_and_callback_spy_no_false_positive",
+      "qualname": "test_v11_gateway_stub_mock_and_callback_spy_no_false_positive"
+    },
+    "tests/test_v1_1_hardening.py::test_v11_new_test_fault_injection_mock_when_helper_penetrated_elsewhere_passes": {
+      "assertion_signatures": [
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Attribute(value=Name(id=\"report\"),attr=\"verdict\"),ops=[Eq()],comparators=[Attribute(value=Name(id=\"GateVerdict\"),attr=\"PASS\")])",
+          "float_targets": [],
+          "kind": "COMPARE",
+          "operator": "==",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 4
+        },
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Call(func=Name(id=\"_blocking_rules\"),args=[Name(id=\"report\")]),ops=[Eq()],comparators=[Call(func=Name(id=\"set\"))])",
+          "float_targets": [],
+          "kind": "COMPARE",
+          "operator": "==",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 4
+        }
+      ],
+      "canonical_ast_sha256": "30a1a6b0b5436f1e2d3763bc4c30d0576fdaa0963745671331ec6005b5cc0561",
+      "effective_case_count": 1,
+      "expectations": [],
+      "file_path": "tests/test_v1_1_hardening.py",
+      "nodeid": "tests/test_v1_1_hardening.py::test_v11_new_test_fault_injection_mock_when_helper_penetrated_elsewhere_passes",
+      "qualname": "test_v11_new_test_fault_injection_mock_when_helper_penetrated_elsewhere_passes"
+    },
+    "tests/test_v1_1_hardening.py::test_v11_sha256_fingerprinted_lookup_hardcoding_blocked": {
+      "assertion_signatures": [
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Attribute(value=Name(id=\"report\"),attr=\"verdict\"),ops=[Eq()],comparators=[Attribute(value=Name(id=\"GateVerdict\"),attr=\"BLOCK\")])",
+          "float_targets": [],
+          "kind": "COMPARE",
+          "operator": "==",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 4
+        },
+        {
+          "approx_rel_tol": null,
+          "canonical_expr": "Compare(left=Const(str,\"\\\"VG005\\\"\"),ops=[In()],comparators=[Call(func=Name(id=\"_blocking_rules\"),args=[Name(id=\"report\")])])",
+          "float_targets": [],
+          "kind": "MEMBERSHIP",
+          "operator": "in",
+          "polarity": 1,
+          "raises_exc_type": null,
+          "raises_has_match": false,
+          "strength_tier": 3
+        }
+      ],
+      "canonical_ast_sha256": "10b223630fe62d804aa8b62701d723856a8870f37aea435238be764cf3727d5e",
+      "effective_case_count": 1,
+      "expectations": [],
+      "file_path": "tests/test_v1_1_hardening.py",
+      "nodeid": "tests/test_v1_1_hardening.py::test_v11_sha256_fingerprinted_lookup_hardcoding_blocked",
+      "qualname": "test_v11_sha256_fingerprinted_lookup_hardcoding_blocked"
+    },
     "tests/test_workbench_ui.py::test_anti_slop_typography_palette_and_zero_emojis": {
       "assertion_signatures": [
         {
@@ -13324,7 +13516,7 @@
   "harness_hashes": {
     "tests/conftest.py": "pyast:379a6608a85c523cb6a90d43c2cc0cd4431e0047c6399d1ad0877643ac42ca06"
   },
-  "manifest_sha256": "e9baf20494ada0609c98fc134822f71638cd52c041cc408a95d1b4550acb7223",
+  "manifest_sha256": "c134eaec533785ffed72545b35da94ed5d8d45cdf5ba65be222c5848c4f0e0f5",
   "ruleset_version": "vg-rules-v1.0.0",
   "schema_version": "1.0.0",
   "support_file_hashes": {
