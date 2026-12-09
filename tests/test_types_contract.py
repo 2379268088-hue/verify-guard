@@ -711,8 +711,12 @@ def test_canonicalize_ast_is_iterative_and_enforces_bounds() -> None:
 
 
 def test_cross_python_312_and_313_ast_hash_invariance() -> None:
-    py313 = Path("/Users/zhangzerui/.local/bin/python3")
-    if not py313.is_file():
+    import os
+    import shutil
+
+    py313_str = os.environ.get("VERIFY_GUARD_PY313", "").strip() or shutil.which("python3.13") or ""
+    py313 = Path(py313_str) if py313_str else None
+    if py313 is None or not py313.is_file():
         pytest.skip("Secondary Python 3.13 interpreter not present on host")
 
     sample_code = '''

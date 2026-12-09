@@ -211,6 +211,26 @@ def normalize_repo_rel_path(rel_path: str | Path) -> str:
     return "/".join(segments)
 
 
+def resolve_repo_rel_path(repo_root: Path, path_input: str | Path) -> str:
+    """Resolve either a repo-relative path or an absolute path inside `repo_root` to POSIX rel path."""
+    raw = os.fspath(path_input)
+    if not isinstance(raw, str) or "\x00" in raw:
+        raise PathContainmentError("Invalid path input")
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        root_real = Path(os.path.realpath(repo_root))
+        # Use lexical/realpath containment without following final symlink outside root
+        cand_resolved = Path(os.path.realpath(candidate))
+        try:
+            rel = cand_resolved.relative_to(root_real)
+        except ValueError as exc:
+            raise PathContainmentError(
+                f"Absolute path escapes repository root: {_sanitize_label(raw)}"
+            ) from exc
+        return normalize_repo_rel_path(rel.as_posix())
+    return normalize_repo_rel_path(raw)
+
+
 def classify_file_path(rel_path: str | Path) -> FileClass:
     """Classify a repository-relative file path into one of the six FileClass categories."""
     norm = normalize_repo_rel_path(rel_path)
@@ -888,6 +908,135 @@ def read_git_blob(
     return data
 
 
+def read_git_blobs_batch(
+    repo_root: Path,
+    rev: str,
+    rel_paths: Sequence[str],
+    *,
+    max_bytes: int = MAX_FILE_BYTES,
+) -> dict[str, bytes | Exception]:
+    """Read many regular file blobs from a Git commit using 1 ls-tree + 1 cat-file --batch call."""
+    if not rel_paths:
+        return {}
+    commit_sha = resolve_commit_sha(repo_root, rev)
+    wanted: dict[str, str] = {}
+    results: dict[str, bytes | Exception] = {}
+    for rp in rel_paths:
+        try:
+            wanted[normalize_repo_rel_path(rp)] = rp
+        except PathContainmentError as exc:
+            results[rp] = exc
+
+    if not wanted:
+        return results
+
+    ls_proc = run_git(repo_root, ["ls-tree", "-r", "-z", "-l", "--full-tree", commit_sha])
+    sha_to_paths: dict[str, list[str]] = {}
+    ordered_shas: list[str] = []
+    seen_shas: set[str] = set()
+
+    for record in ls_proc.stdout.split(b"\x00"):
+        if not record:
+            continue
+        tab_idx = record.find(b"\t")
+        if tab_idx <= 0:
+            continue
+        rec_path = _decode_git_utf8_path(record[tab_idx + 1 :])
+        if rec_path not in wanted:
+            continue
+        orig_key = wanted[rec_path]
+        meta_parts = record[:tab_idx].decode("ascii", errors="replace").split()
+        if len(meta_parts) < 4:
+            continue
+        mode, obj_type, obj_sha, size_str = meta_parts[0], meta_parts[1], meta_parts[2], meta_parts[3]
+        if mode == "120000":
+            results[orig_key] = SymlinkViolationError(
+                f"Git tree entry is a symlink (120000): {_sanitize_label(rec_path)}"
+            )
+            continue
+        if mode == "160000" or obj_type == "commit":
+            results[orig_key] = SubmoduleEntryError(
+                f"Git tree entry is a submodule (160000): {_sanitize_label(rec_path)}"
+            )
+            continue
+        if obj_type != "blob":
+            results[orig_key] = PathContainmentError(
+                f"Git tree entry is not a regular blob ({obj_type}): {_sanitize_label(rec_path)}"
+            )
+            continue
+        try:
+            blob_size = int(size_str)
+        except ValueError:
+            blob_size = 0
+        if blob_size > max_bytes:
+            results[orig_key] = FileSizeLimitExceededError(
+                f"Git blob '{_sanitize_label(rec_path)}' size ({blob_size} bytes) exceeds {max_bytes} byte cap"
+            )
+            continue
+        sha_to_paths.setdefault(obj_sha, []).append(orig_key)
+        if obj_sha not in seen_shas:
+            seen_shas.add(obj_sha)
+            ordered_shas.append(obj_sha)
+
+    for norm_p, orig_key in wanted.items():
+        if orig_key not in results and not any(orig_key in ps for ps in sha_to_paths.values()):
+            results[orig_key] = FileNotFoundError(
+                f"Path '{_sanitize_label(norm_p)}' not found in commit {commit_sha}"
+            )
+
+    if not ordered_shas:
+        return results
+
+    batch_input = ("\n".join(ordered_shas) + "\n").encode("ascii")
+    git_env = build_clean_git_env()
+    proc = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=str(repo_root),
+        env=git_env,
+        input=batch_input,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=60,
+        check=False,
+    )
+    if proc.returncode != 0:
+        # Safe fallback to individual reads if batch fails unexpectedly
+        for obj_sha in ordered_shas:
+            for orig_key in sha_to_paths[obj_sha]:
+                try:
+                    results[orig_key] = read_git_blob(repo_root, commit_sha, orig_key, max_bytes=max_bytes)
+                except Exception as exc:
+                    results[orig_key] = exc
+        return results
+
+    raw = proc.stdout
+    pos = 0
+    total_len = len(raw)
+    for expected_sha in ordered_shas:
+        nl = raw.find(b"\n", pos)
+        if nl == -1:
+            break
+        header = raw[pos:nl].decode("ascii", errors="replace").strip()
+        pos = nl + 1
+        hparts = header.split()
+        if len(hparts) >= 3 and hparts[1] == "blob":
+            sz = int(hparts[2])
+            payload = raw[pos : pos + sz]
+            pos += sz + 1  # skip trailing LF
+            if len(payload) > max_bytes:
+                err = FileSizeLimitExceededError(f"Git blob exceeded {max_bytes} byte cap")
+                for orig_key in sha_to_paths[expected_sha]:
+                    results[orig_key] = err
+            else:
+                for orig_key in sha_to_paths[expected_sha]:
+                    results[orig_key] = payload
+        else:
+            err = FileNotFoundError(f"Git object {expected_sha} missing in batch output")
+            for orig_key in sha_to_paths[expected_sha]:
+                results[orig_key] = err
+    return results
+
+
 def read_worktree_file(
     repo_root: Path,
     rel_path: str | Path,
@@ -1339,9 +1488,11 @@ __all__ = [
     "parse_python_safely",
     "read_and_parse_python",
     "read_git_blob",
+    "read_git_blobs_batch",
     "read_repo_file",
     "read_worktree_file",
     "resolve_commit_sha",
+    "resolve_repo_rel_path",
     "resolve_merge_base",
     "run_git",
     "validate_ref_name",

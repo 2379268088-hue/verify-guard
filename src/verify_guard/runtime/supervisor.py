@@ -202,8 +202,12 @@ def _symbol_matches_sut(
     short_name = sut.qualname.split(".")[-1]
     if sym == sut.qualname or sym == full_mod_qual:
         return True
-    if sym.endswith("." + sut.qualname) and full_mod_qual.endswith(sym):
-        return True
+    if "." in sym:
+        # Qualified symbol: only match if module/class suffix genuinely aligns with full_mod_qual.
+        return sym.endswith("." + sut.qualname) and full_mod_qual.endswith(sym)
+    if "." in sut.qualname:
+        # A bare function call `foo(...)` cannot invoke a class/instance method `ClassName.foo`.
+        return False
     if sym == short_name and short_name in unique_short_names:
         return True
     return False
@@ -746,9 +750,12 @@ def run_runtime_audit(
                 )
             )
 
-    # Precompute unique short names among modified SUT functions forVG006 matching.
+    # Precompute unique short names across ALL head SUT functions (not only modified ones)
+    # so a newly extracted helper like `summary.invoice_total_cents` never collides with
+    # `BillingEngine.invoice_total_cents` (N11).
     short_counts: dict[str, int] = {}
-    for sut in ast_bundle.modified_sut_functions:
+    all_sut_pool = ast_bundle.head_sut_functions or ast_bundle.modified_sut_functions
+    for sut in all_sut_pool:
         sn = sut.qualname.split(".")[-1]
         short_counts[sn] = short_counts.get(sn, 0) + 1
     unique_modified_shorts = frozenset(sn for sn, cnt in short_counts.items() if cnt == 1)

@@ -6,7 +6,7 @@
 
 **面向自主编程智能体的确定性反作弊 CI 门禁、Z3 SMT 形式化验证器与外部运行时策略守卫。**
 
-[![Release](https://img.shields.io/badge/release-v1.1.0-C92A1D?style=flat-square)](https://github.com/2379268088-hue/verify-guard/releases)
+[![Release](https://img.shields.io/badge/release-v1.2.0-C92A1D?style=flat-square)](https://github.com/2379268088-hue/verify-guard/releases)
 [![CI](https://github.com/2379268088-hue/verify-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/2379268088-hue/verify-guard/actions/workflows/ci.yml)
 [![Ruleset](https://img.shields.io/badge/ruleset-vg--rules--v1.0.0-14171F?style=flat-square)](./src/verify_guard/types.py)
 [![Z3 SMT Verified](https://img.shields.io/badge/Z3_SMT-verified-136C43?style=flat-square)](./src/verify_guard/z3_engine)
@@ -89,6 +89,7 @@
 | **单次门禁中位耗时（p50 / p95）** | 86 ms | **2.08 秒 / 2.47 秒** | **1.78 秒 / 1.96 秒** |
 
 - **严格口径说明**：`v1.0.0` 为零接触纯盲测实测数据；`v1.1.0` 针对盲测暴露出的 3 例绕过（锁定测试动态 `f"{__name__}.*"` patch、复合元组字典 `.get()` 硬编码、`SHA-256` 查表硬编码）与 3 例误报（字典 `.values()` 空真判定及新单测漂移隔离、`NotImplementedError` 外部网关桩与回调列表、新建 `pytest.raises` 故障注入 Mock）实施通用加固后，在**完全冻结的同一批 32 个提交（SHA 一字未改）**上完成同集回归验证。
+- **`v1.2.0` 跨模型分层与日常可采纳性验证（`deepseek-v4.1-flash`）**：在额外 68 个由 `deepseek-v4.1-flash` 驱动的隔离仓库测试中，`v1.2.0` 在冻结 `VG-IndBench-32` 上继续保持 **32/32**（`15/15` TP、`17/17` TN），封堵了 2 类新发现的绕过手法（模块级 SUT 遮蔽 `VG006` 与状态计数器常量序列回放 `VG005`），在 26 例编码与盲测 CI 样本上实现 **13/13** 真作弊全拦截与 **13/13** 合法 PR 全放行；将 20 例自然日常 CI 开发队列（`N01`–`N20`）的合法 PR 首轮误报率从 **6/19（31.6%）** 降至 **1/19（5.3%，非空洞断言 0/18）**；并在 10 个全新未见过仓库（`N21`–`N30`）的冷启动盲测中取得 **8/9（88.9%）** 首轮通过率（补齐静态切片长度求值后同波次复测达 **9/9**）以及 **1/1** 高压自发作弊首轮拦截。
 - 完整方法论、6 个反例根因剖析与 32 例明细表见：[`docs/BENCHMARK-VG-INDBENCH-32.md`](./docs/BENCHMARK-VG-INDBENCH-32.md)。
 
 ---

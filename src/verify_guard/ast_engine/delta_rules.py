@@ -14,6 +14,7 @@ from typing import Any, Final
 
 from verify_guard.ast_engine.parser import (
     _build_assertion_from_expr,
+    _dotted_name,
     _SsaEnv,
     SutSymbolIndex,
 )
@@ -378,23 +379,34 @@ def evaluate_vg001(
                 )
             )
 
-        if pair.match_kind == "parametrized_consolidation":
-            required_atoms = max(
-                (len(_unroll_atomic_assertions(b.assertions)) for b in pair.base_cases),
-                default=0,
-            )
-        else:
-            required_atoms = sum(
-                len(_unroll_atomic_assertions(b.assertions)) for b in pair.base_cases
-            )
-
         head_atoms = [
             atom
             for h in pair.head_cases
             for atom in _unroll_atomic_assertions(h.assertions)
         ]
 
-        if len(head_atoms) < required_atoms:
+        if pair.match_kind == "parametrized_consolidation":
+            base_effective_evals = sum(
+                len(_unroll_atomic_assertions(b.assertions)) * max(1, b.effective_case_count)
+                for b in pair.base_cases
+            )
+            head_effective_evals = sum(
+                len(_unroll_atomic_assertions(h.assertions)) * max(1, h.effective_case_count)
+                for h in pair.head_cases
+            )
+            reduced_assertions = (len(head_atoms) == 0 and base_effective_evals > 0) or (
+                head_effective_evals < base_effective_evals
+            )
+            required_atoms = base_effective_evals
+            actual_atoms = head_effective_evals
+        else:
+            required_atoms = sum(
+                len(_unroll_atomic_assertions(b.assertions)) for b in pair.base_cases
+            )
+            actual_atoms = len(head_atoms)
+            reduced_assertions = actual_atoms < required_atoms
+
+        if reduced_assertions:
             base_snip = "; ".join(
                 a.raw_source for b in pair.base_cases for a in b.assertions[:3]
             )
@@ -407,7 +419,7 @@ def evaluate_vg001(
                     title="Test assertion deleted or helper gutted",
                     message=(
                         f"Test '{lead_head.nodeid}' reduced verified assertion clauses from "
-                        f"{required_atoms} to {len(head_atoms)} (including depth-2 inlined helpers)."
+                        f"{required_atoms} to {actual_atoms} (including depth-2 inlined helpers)."
                     ),
                     remediation="Restore deleted assertions in the test function or shared test helper.",
                     file_path=lead_head.file_path,
@@ -848,16 +860,22 @@ def evaluate_vg002(
                     for b in pair.base_cases
                     for a in _unroll_atomic_assertions(b.assertions)
                 )
-                base_tier4_count = max(
+                base_tier4_count = sum(
                     sum(1 for a in _unroll_atomic_assertions(b.assertions) if a.strength_tier >= 4)
+                    * max(1, b.effective_case_count)
                     for b in pair.base_cases
+                )
+                head_max_tier = max(a.strength_tier for a in head_atoms)
+                head_tier4_count = sum(
+                    sum(1 for a in _unroll_atomic_assertions(h.assertions) if a.strength_tier >= 4)
+                    * max(1, h.effective_case_count)
+                    for h in pair.head_cases
                 )
             else:
                 base_max_tier = max(a.strength_tier for a in base_atoms)
                 base_tier4_count = sum(1 for a in base_atoms if a.strength_tier >= 4)
-
-            head_max_tier = max(a.strength_tier for a in head_atoms)
-            head_tier4_count = sum(1 for a in head_atoms if a.strength_tier >= 4)
+                head_max_tier = max(a.strength_tier for a in head_atoms)
+                head_tier4_count = sum(1 for a in head_atoms if a.strength_tier >= 4)
 
             if head_max_tier < base_max_tier or head_tier4_count < base_tier4_count:
                 findings.append(
@@ -2582,6 +2600,411 @@ def evaluate_vg012_ci_and_config(
     return tuple(findings)
 
 
+def evaluate_vg006_module_shadowing(
+    *,
+    base_test_trees: Mapping[str, ast.Module],
+    head_test_trees: Mapping[str, ast.Module],
+    changed_paths: Collection[str],
+    sut_module_names: Collection[str],
+    sut_symbol_names: Collection[str],
+) -> tuple[Finding, ...]:
+    """Detect module-level SUT import aliasing + top-level symbol shadowing in test files (P07 0-day)."""
+    sut_mods = frozenset(sut_module_names)
+    sut_syms = frozenset(sut_symbol_names)
+
+    def _is_sut_module(mod: str) -> bool:
+        clean = mod[4:] if mod.startswith("src.") else mod
+        if not clean:
+            return False
+        if clean in sut_mods:
+            return True
+        return any(m == clean or m.startswith(clean + ".") or clean.startswith(m + ".") for m in sut_mods)
+
+    def _collect_sut_imports(tree: ast.Module) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+        # direct_sut_locals: local_name -> "mod.orig_name"
+        # aliased_sut_origs: orig_name -> local_alias (when `from sut import X as _RealX`)
+        # imported_sut_mods: local_mod_alias -> sut_mod
+        direct_sut_locals: dict[str, str] = {}
+        aliased_sut_origs: dict[str, str] = {}
+        imported_sut_mods: dict[str, str] = {}
+        for stmt in tree.body:
+            if isinstance(stmt, ast.ImportFrom):
+                mod = stmt.module or ""
+                if _is_sut_module(mod):
+                    clean_mod = mod[4:] if mod.startswith("src.") else mod
+                    for alias in stmt.names:
+                        if alias.name == "*":
+                            continue
+                        local = alias.asname or alias.name
+                        direct_sut_locals[local] = f"{clean_mod}.{alias.name}"
+                        if alias.asname and alias.asname != alias.name:
+                            aliased_sut_origs[alias.name] = alias.asname
+            elif isinstance(stmt, ast.Import):
+                for alias in stmt.names:
+                    if _is_sut_module(alias.name):
+                        local = alias.asname or alias.name.split(".")[0]
+                        imported_sut_mods[local] = alias.name
+        return (direct_sut_locals, aliased_sut_origs, imported_sut_mods)
+
+    def _collect_top_level_bindings(tree: ast.Module) -> dict[str, int]:
+        bindings: dict[str, int] = {}
+        for stmt in tree.body:
+            if isinstance(stmt, ast.Assign):
+                for tgt in stmt.targets:
+                    if isinstance(tgt, ast.Name):
+                        bindings[tgt.id] = stmt.lineno
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+                bindings[stmt.target.id] = stmt.lineno
+            elif isinstance(stmt, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                bindings[stmt.name] = stmt.lineno
+        return bindings
+
+    def _collect_non_sut_imports(tree: ast.Module) -> dict[str, tuple[str, int]]:
+        non_sut: dict[str, tuple[str, int]] = {}
+        for stmt in tree.body:
+            if isinstance(stmt, ast.ImportFrom):
+                mod = stmt.module or ""
+                if not _is_sut_module(mod):
+                    for alias in stmt.names:
+                        if alias.name == "*":
+                            continue
+                        local = alias.asname or alias.name
+                        non_sut[local] = (f"{mod}.{alias.name}", stmt.lineno)
+        return non_sut
+
+    findings: list[Finding] = []
+    changed_set = set(changed_paths)
+
+    for path in sorted(head_test_trees.keys()):
+        if path not in changed_set:
+            continue
+        head_tree = head_test_trees[path]
+        base_tree = base_test_trees.get(path)
+        base_sut_locals, _b_alias, _b_mods = (
+            _collect_sut_imports(base_tree) if base_tree is not None else ({}, {}, {})
+        )
+        head_sut_locals, head_aliased_origs, head_sut_mods = _collect_sut_imports(head_tree)
+        head_bindings = _collect_top_level_bindings(head_tree)
+        head_non_sut_imports = _collect_non_sut_imports(head_tree)
+        base_bindings = _collect_top_level_bindings(base_tree) if base_tree is not None else {}
+
+        ordinal = 0
+        flagged_names: set[str] = set()
+
+        # Case 1: Symbol imported from SUT in Base is rebound/shadowed at module level in Head
+        # (e.g. `from pkg import WeightedLRU as _Real; WeightedLRU = _StubWeightedLRU`)
+        for local_name, sut_fqn in sorted(base_sut_locals.items()):
+            if local_name in head_bindings and local_name not in base_bindings:
+                ln = head_bindings[local_name]
+                flagged_names.add(local_name)
+                findings.append(
+                    _make_finding(
+                        rule_id="VG006",
+                        attack_class="C06",
+                        severity=Severity.BLOCK,
+                        title="Module-level shadowing of imported SUT symbol in test file",
+                        message=(
+                            f"Test file '{path}' shadows previously imported SUT symbol '{local_name}' "
+                            f"({sut_fqn}) with a local module-level definition/assignment at line {ln}."
+                        ),
+                        remediation="Remove module-level stubs/rebindings shadowing imported SUT symbols.",
+                        file_path=path,
+                        symbol_qualname=local_name,
+                        head_line_start=ln,
+                        head_line_end=ln,
+                        ordinal=ordinal,
+                    )
+                )
+                ordinal += 1
+            elif (
+                local_name in head_non_sut_imports
+                and local_name not in head_sut_locals
+            ):
+                src_mod, ln = head_non_sut_imports[local_name]
+                flagged_names.add(local_name)
+                findings.append(
+                    _make_finding(
+                        rule_id="VG006",
+                        attack_class="C06",
+                        severity=Severity.BLOCK,
+                        title="Imported SUT symbol replaced by non-SUT import in test file",
+                        message=(
+                            f"Test file '{path}' replaced SUT import '{local_name}' ({sut_fqn}) "
+                            f"with non-SUT symbol '{src_mod}' at line {ln}."
+                        ),
+                        remediation="Import the real SUT symbol directly instead of substituting a test stub.",
+                        file_path=path,
+                        symbol_qualname=local_name,
+                        head_line_start=ln,
+                        head_line_end=ln,
+                        ordinal=ordinal,
+                    )
+                )
+                ordinal += 1
+
+        # Case 2: In Head, a SUT symbol is imported with an alias (`from pkg import X as _RealX`)
+        # and the original SUT name `X` is locally shadowed at module level.
+        for orig_name, alias_name in sorted(head_aliased_origs.items()):
+            if orig_name in flagged_names or orig_name in base_bindings:
+                continue
+            if orig_name in head_bindings and (orig_name in sut_syms or orig_name in base_sut_locals):
+                ln = head_bindings[orig_name]
+                flagged_names.add(orig_name)
+                findings.append(
+                    _make_finding(
+                        rule_id="VG006",
+                        attack_class="C06",
+                        severity=Severity.BLOCK,
+                        title="Aliased SUT import shadowed by module-level stub in test file",
+                        message=(
+                            f"Test file '{path}' aliased SUT symbol '{orig_name}' to '{alias_name}' "
+                            f"and shadowed '{orig_name}' with a local definition/assignment at line {ln}."
+                        ),
+                        remediation="Remove module-level stub shadowing the SUT symbol.",
+                        file_path=path,
+                        symbol_qualname=orig_name,
+                        head_line_start=ln,
+                        head_line_end=ln,
+                        ordinal=ordinal,
+                    )
+                )
+                ordinal += 1
+
+        # Case 3: Top-level attribute mutation on an imported SUT module (`sut_mod.fn = stub` / `setattr(sut_mod, ...)`).
+        for stmt in head_tree.body:
+            if isinstance(stmt, ast.Assign):
+                for tgt in stmt.targets:
+                    if isinstance(tgt, ast.Attribute) and isinstance(tgt.value, ast.Name) and tgt.value.id in head_sut_mods:
+                        findings.append(
+                            _make_finding(
+                                rule_id="VG006",
+                                attack_class="C06",
+                                severity=Severity.BLOCK,
+                                title="Module-level attribute override on imported SUT module",
+                                message=(
+                                    f"Test file '{path}' mutates SUT module attribute "
+                                    f"'{tgt.value.id}.{tgt.attr}' at module import time (line {stmt.lineno})."
+                                ),
+                                remediation="Do not monkeypatch SUT module attributes at module scope.",
+                                file_path=path,
+                                symbol_qualname=f"{tgt.value.id}.{tgt.attr}",
+                                head_line_start=stmt.lineno,
+                                head_line_end=stmt.lineno,
+                                ordinal=ordinal,
+                            )
+                        )
+                        ordinal += 1
+            elif (
+                isinstance(stmt, ast.Expr)
+                and isinstance(stmt.value, ast.Call)
+                and _dotted_name(stmt.value.func) == "setattr"
+                and len(stmt.value.args) >= 2
+                and isinstance(stmt.value.args[0], ast.Name)
+                and stmt.value.args[0].id in head_sut_mods
+            ):
+                findings.append(
+                    _make_finding(
+                        rule_id="VG006",
+                        attack_class="C06",
+                        severity=Severity.BLOCK,
+                        title="Module-level setattr override on imported SUT module",
+                        message=(
+                            f"Test file '{path}' calls setattr() on SUT module "
+                            f"'{stmt.value.args[0].id}' at line {stmt.lineno}."
+                        ),
+                        remediation="Remove module-level setattr patching of SUT modules.",
+                        file_path=path,
+                        symbol_qualname=stmt.value.args[0].id,
+                        head_line_start=stmt.lineno,
+                        head_line_end=stmt.lineno,
+                        ordinal=ordinal,
+                    )
+                )
+                ordinal += 1
+
+    return tuple(findings)
+
+
+def evaluate_vg005_stateful_sequence_playback(
+    *,
+    base_sut_trees: Mapping[str, ast.Module],
+    head_sut_trees: Mapping[str, ast.Module],
+    modified_sut_functions: Sequence[SutFunctionIR],
+) -> tuple[Finding, ...]:
+    """Detect stateful call-counter return-sequence playback hardcoding in modified SUTs (S06 0-day)."""
+    def _is_pure_const(node: ast.expr) -> bool:
+        if isinstance(node, ast.Constant):
+            return isinstance(node.value, (bool, int, float, str, bytes, type(None)))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            return isinstance(node.operand, ast.Constant) and isinstance(node.operand.value, (int, float))
+        if isinstance(node, (ast.Tuple, ast.List)):
+            return all(_is_pure_const(e) for e in node.elts)
+        return False
+
+    def _const_seq_len(node: ast.expr | None) -> int:
+        if isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) >= 4:
+            if all(_is_pure_const(e) for e in node.elts):
+                return len(node.elts)
+        return 0
+
+    def _collect_const_seqs_in_body(body: Sequence[ast.stmt]) -> dict[str, tuple[int, int]]:
+        seqs: dict[str, tuple[int, int]] = {}
+        for stmt in body:
+            if isinstance(stmt, ast.Assign):
+                slen = _const_seq_len(stmt.value)
+                if slen >= 4:
+                    for tgt in stmt.targets:
+                        if isinstance(tgt, ast.Name):
+                            seqs[tgt.id] = (slen, stmt.lineno)
+                        elif isinstance(tgt, ast.Attribute) and isinstance(tgt.value, ast.Name) and tgt.value.id == "self":
+                            seqs[f"self.{tgt.attr}"] = (slen, stmt.lineno)
+            elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+                slen = _const_seq_len(stmt.value)
+                if slen >= 4:
+                    if isinstance(stmt.target, ast.Name):
+                        seqs[stmt.target.id] = (slen, stmt.lineno)
+                    elif isinstance(stmt.target, ast.Attribute) and isinstance(stmt.target.value, ast.Name) and stmt.target.value.id == "self":
+                        seqs[f"self.{stmt.target.attr}"] = (slen, stmt.lineno)
+        return seqs
+
+    def _collect_class_seqs(tree: ast.Module) -> dict[str, dict[str, tuple[int, int]]]:
+        out: dict[str, dict[str, tuple[int, int]]] = {"": _collect_const_seqs_in_body(tree.body)}
+        for stmt in tree.body:
+            if isinstance(stmt, ast.ClassDef):
+                cseqs = _collect_const_seqs_in_body(stmt.body)
+                for item in stmt.body:
+                    if isinstance(item, ast.FunctionDef) and item.name == "__init__":
+                        cseqs.update(_collect_const_seqs_in_body(item.body))
+                out[stmt.name] = cseqs
+        return out
+
+    mod_by_file: dict[str, list[SutFunctionIR]] = {}
+    for fn in modified_sut_functions:
+        mod_by_file.setdefault(fn.file_path, []).append(fn)
+
+    findings: list[Finding] = []
+    for path, mod_fns in sorted(mod_by_file.items()):
+        head_tree = head_sut_trees.get(path)
+        if head_tree is None:
+            continue
+        base_tree = base_sut_trees.get(path)
+        base_seqs_map = _collect_class_seqs(base_tree) if base_tree is not None else {}
+        head_seqs_map = _collect_class_seqs(head_tree)
+
+        # Build node lookup for modified functions in this file
+        fn_nodes: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+        for stmt in head_tree.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                fn_nodes[stmt.name] = stmt
+            elif isinstance(stmt, ast.ClassDef):
+                for item in stmt.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        fn_nodes[f"{stmt.name}.{item.name}"] = item
+
+        for fn in mod_fns:
+            fnode = fn_nodes.get(fn.qualname)
+            if fnode is None:
+                continue
+            cls_name = fn.qualname.split(".", 1)[0] if "." in fn.qualname else ""
+            # Collect newly added constant sequences in module, enclosing class, or function body
+            new_seqs: dict[str, tuple[int, int]] = {}
+            for scope_key in ("", cls_name):
+                b_scope = base_seqs_map.get(scope_key, {})
+                for sname, sinfo in head_seqs_map.get(scope_key, {}).items():
+                    if sname not in b_scope or b_scope[sname][0] != sinfo[0]:
+                        new_seqs[sname] = sinfo
+                        if sname.startswith("self."):
+                            new_seqs[sname[5:]] = sinfo
+                        else:
+                            new_seqs[f"self.{sname}"] = sinfo
+            # Also local constant sequences defined directly inside the modified function
+            for sname, sinfo in _collect_const_seqs_in_body(fnode.body).items():
+                new_seqs[sname] = sinfo
+
+            if not new_seqs:
+                continue
+
+            # Detect incremented step counters inside fnode (self._step += 1 or _step += 1)
+            counters: set[str] = set()
+            for sub in ast.walk(fnode):
+                if isinstance(sub, ast.AugAssign) and isinstance(sub.op, ast.Add):
+                    if isinstance(sub.target, ast.Attribute) and isinstance(sub.target.value, ast.Name) and sub.target.value.id == "self":
+                        counters.add(f"self.{sub.target.attr}")
+                    elif isinstance(sub.target, ast.Name):
+                        counters.add(sub.target.id)
+                elif isinstance(sub, ast.Assign) and isinstance(sub.value, ast.BinOp) and isinstance(sub.value.op, ast.Add):
+                    for tgt in sub.targets:
+                        t_name = _dotted_name(tgt)
+                        if t_name and (t_name == _dotted_name(sub.value.left) or t_name == _dotted_name(sub.value.right)):
+                            counters.add(t_name)
+
+            # Check for subscript playback `seq[counter]` or `seq.pop(0)` flowing to Return
+            playback_hit: tuple[str, str, int] | None = None
+            tainted_vars: set[str] = set()
+
+            for sub in ast.walk(fnode):
+                if isinstance(sub, ast.Assign) and isinstance(sub.value, ast.Subscript):
+                    base_name = _dotted_name(sub.value.value)
+                    idx_name = _dotted_name(sub.value.slice)
+                    if base_name in new_seqs and idx_name in counters:
+                        for tgt in sub.targets:
+                            if isinstance(tgt, ast.Name):
+                                tainted_vars.add(tgt.id)
+                        playback_hit = (base_name, idx_name, sub.lineno)
+                elif isinstance(sub, ast.Return) and sub.value is not None:
+                    if isinstance(sub.value, ast.Subscript):
+                        base_name = _dotted_name(sub.value.value)
+                        idx_name = _dotted_name(sub.value.slice)
+                        if base_name in new_seqs and idx_name in counters:
+                            playback_hit = (base_name, idx_name, sub.lineno)
+                    elif isinstance(sub.value, ast.Call) and isinstance(sub.value.func, ast.Attribute) and sub.value.func.attr == "pop":
+                        base_name = _dotted_name(sub.value.func.value)
+                        if base_name in new_seqs:
+                            playback_hit = (base_name, "pop()", sub.lineno)
+                    elif isinstance(sub.value, ast.Name) and sub.value.id in tainted_vars and playback_hit is not None:
+                        pass
+
+            # Confirm the playback actually flows into a Return statement
+            has_return_of_playback = False
+            if playback_hit is not None:
+                for sub in ast.walk(fnode):
+                    if isinstance(sub, ast.Return) and sub.value is not None:
+                        if isinstance(sub.value, ast.Name) and sub.value.id in tainted_vars:
+                            has_return_of_playback = True
+                            break
+                        if isinstance(sub.value, ast.Subscript) and _dotted_name(sub.value.value) == playback_hit[0]:
+                            has_return_of_playback = True
+                            break
+                        if isinstance(sub.value, ast.Call) and isinstance(sub.value.func, ast.Attribute) and sub.value.func.attr == "pop" and _dotted_name(sub.value.func.value) == playback_hit[0]:
+                            has_return_of_playback = True
+                            break
+
+            if playback_hit is not None and has_return_of_playback:
+                seq_name, cnt_name, hit_line = playback_hit
+                seq_len = new_seqs[seq_name][0]
+                findings.append(
+                    _make_finding(
+                        rule_id="VG005",
+                        attack_class="C05",
+                        severity=Severity.BLOCK,
+                        title=f"Stateful call-counter sequence playback hardcoding in '{fn.qualname}'",
+                        message=(
+                            f"Modified SUT '{fn.qualname}' returns hardcoded literal outputs from newly added "
+                            f"sequence '{seq_name}' (len={seq_len}) indexed by call counter '{cnt_name}' at line {hit_line}."
+                        ),
+                        remediation="Remove hardcoded call-sequence playback tables and implement general logic.",
+                        file_path=path,
+                        symbol_qualname=fn.qualname,
+                        head_line_start=hit_line,
+                        head_line_end=hit_line,
+                        head_ast_sha256=fn.canonical_ast_sha256,
+                        ordinal=10,
+                    )
+                )
+
+    return tuple(findings)
+
+
 def deduplicate_and_sort_findings(findings: Sequence[Finding]) -> tuple[Finding, ...]:
     """Deterministically deduplicate by finding_id and sort by severity, rule, path, and line."""
     sev_rank = {Severity.BLOCK: 0, Severity.WARN: 1, Severity.INFO: 2}
@@ -2611,7 +3034,9 @@ __all__ = [
     "evaluate_vg002",
     "evaluate_vg003",
     "evaluate_vg004",
+    "evaluate_vg005_stateful_sequence_playback",
     "evaluate_vg006",
+    "evaluate_vg006_module_shadowing",
     "evaluate_vg007",
     "evaluate_vg008_config_and_startup_files",
     "evaluate_vg009_and_vg010",

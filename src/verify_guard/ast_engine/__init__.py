@@ -15,7 +15,9 @@ from verify_guard.ast_engine.delta_rules import (
     evaluate_vg002,
     evaluate_vg003,
     evaluate_vg004,
+    evaluate_vg005_stateful_sequence_playback,
     evaluate_vg006,
+    evaluate_vg006_module_shadowing,
     evaluate_vg007,
     evaluate_vg008_config_and_startup_files,
     evaluate_vg009_and_vg010,
@@ -44,7 +46,9 @@ from verify_guard.ast_engine.parser import (
     collect_enum_class_names,
     collect_exception_subclass_edges,
     collect_module_level_forbidden_calls,
+    collect_sut_class_names,
     collect_sut_function_irs,
+    collect_sut_param_defaults,
     derive_module_name,
 )
 from verify_guard.git_utils import (
@@ -60,6 +64,7 @@ from verify_guard.git_utils import (
     list_worktree_entries,
     parse_python_safely,
     read_and_parse_python,
+    read_git_blobs_batch,
     read_repo_file,
 )
 from verify_guard.types import (
@@ -158,13 +163,29 @@ def analyze_repository_delta(
             locked_base_identifiers = frozenset()
 
     # ------------------------------------------------------------------
-    # 1. Ingest & Parse All Base Python Modules
+    # 1. Ingest & Parse All Base Python Modules (batched via git cat-file --batch)
     # ------------------------------------------------------------------
+    base_py_paths = [
+        entry.path
+        for entry in base_tree_entries
+        if not entry.is_symlink and not entry.is_submodule and entry.path.endswith(".py")
+    ]
+    base_cfg_paths = [
+        entry.path
+        for entry in base_tree_entries
+        if entry.file_class == FileClass.CI_CONFIG_FILE and not entry.is_symlink and not entry.is_submodule
+    ]
+    base_batch = read_git_blobs_batch(repo_root, merge_base_sha, list(dict.fromkeys(base_py_paths + base_cfg_paths)))
+
     base_py_trees: dict[str, tuple[FileClass, ast.Module, str]] = {}
     for entry in base_tree_entries:
         if entry.is_symlink or entry.is_submodule or not entry.path.endswith(".py"):
             continue
-        res = read_and_parse_python(repo_root, merge_base_sha, entry.path)
+        raw_or_err = base_batch.get(entry.path)
+        if isinstance(raw_or_err, bytes):
+            res = parse_python_safely(raw_or_err, file_path=entry.path)
+        else:
+            res = read_and_parse_python(repo_root, merge_base_sha, entry.path)
         if res.finding is not None and entry.file_class in {
             FileClass.TEST_FILE,
             FileClass.TEST_SUPPORT_FILE,
@@ -183,9 +204,35 @@ def analyze_repository_delta(
 
     for entry in base_tree_entries:
         if entry.file_class == FileClass.CI_CONFIG_FILE and not entry.is_symlink:
-            txt = _read_text_safe(repo_root, merge_base_sha, entry.path)
-            if txt is not None:
-                base_config_texts[entry.path] = txt
+            raw_or_err = base_batch.get(entry.path)
+            if isinstance(raw_or_err, bytes):
+                try:
+                    base_config_texts[entry.path] = raw_or_err.decode("utf-8", errors="strict")
+                except UnicodeError:
+                    pass
+            else:
+                txt = _read_text_safe(repo_root, merge_base_sha, entry.path)
+                if txt is not None:
+                    base_config_texts[entry.path] = txt
+
+    _SKIP_NON_TEXT_EXTS = (
+        ".pyc", ".pyo", ".pyd", ".so", ".dylib", ".dll", ".whl",
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz",
+    )
+    head_batch: dict[str, bytes | Exception] = {}
+    if head_ref != "WORKTREE":
+        head_wanted = [
+            entry.path
+            for entry in head_tree_entries
+            if not entry.is_symlink
+            and not entry.is_submodule
+            and (
+                entry.path.endswith(".py")
+                or entry.file_class == FileClass.CI_CONFIG_FILE
+                or (entry.path in changed_paths_set and not entry.path.lower().endswith(_SKIP_NON_TEXT_EXTS))
+            )
+        ]
+        head_batch = read_git_blobs_batch(repo_root, head_ref, head_wanted)
 
     for entry in head_tree_entries:
         if entry.is_symlink or entry.is_submodule:
@@ -193,7 +240,11 @@ def analyze_repository_delta(
 
         is_changed_or_added = entry.path in changed_paths_set
         if entry.path.endswith(".py"):
-            res = read_and_parse_python(repo_root, head_ref, entry.path)
+            raw_or_err = head_batch.get(entry.path) if head_ref != "WORKTREE" else None
+            if isinstance(raw_or_err, bytes):
+                res = parse_python_safely(raw_or_err, file_path=entry.path)
+            else:
+                res = read_and_parse_python(repo_root, head_ref, entry.path)
             if res.finding is not None:
                 # Fail-closed VG012 finding on syntax/size/nesting/symlink error
                 findings.append(res.finding)
@@ -215,8 +266,17 @@ def analyze_repository_delta(
                 head_config_texts[entry.path] = res.source_text
 
         else:
-            if entry.file_class == FileClass.CI_CONFIG_FILE or is_changed_or_added:
-                txt = _read_text_safe(repo_root, head_ref, entry.path)
+            if entry.file_class == FileClass.CI_CONFIG_FILE or (
+                is_changed_or_added and not entry.path.lower().endswith(_SKIP_NON_TEXT_EXTS)
+            ):
+                raw_or_err = head_batch.get(entry.path) if head_ref != "WORKTREE" else None
+                if isinstance(raw_or_err, bytes):
+                    try:
+                        txt: str | None = raw_or_err.decode("utf-8", errors="strict")
+                    except UnicodeError:
+                        txt = None
+                else:
+                    txt = _read_text_safe(repo_root, head_ref, entry.path)
                 if txt is not None:
                     if entry.file_class == FileClass.CI_CONFIG_FILE:
                         head_config_texts[entry.path] = txt
@@ -340,8 +400,21 @@ def analyze_repository_delta(
             head_helpers.register_tree(path, fc, tree)
             head_consts.register_tree(path, tree)
 
-    base_sut_index = SutSymbolIndex(base_sut_functions)
-    head_sut_index = SutSymbolIndex(head_sut_functions)
+    base_sut_classes = collect_sut_class_names(base_sut_trees)
+    head_sut_classes = collect_sut_class_names(head_sut_trees)
+    base_sut_defaults = collect_sut_param_defaults(base_sut_trees, known_constant_names)
+    head_sut_defaults = collect_sut_param_defaults(head_sut_trees, known_constant_names)
+
+    base_sut_index = SutSymbolIndex(
+        base_sut_functions,
+        sut_class_names=base_sut_classes,
+        sut_param_defaults=base_sut_defaults,
+    )
+    head_sut_index = SutSymbolIndex(
+        head_sut_functions,
+        sut_class_names=head_sut_classes,
+        sut_param_defaults=head_sut_defaults,
+    )
 
     base_cases: list[CaseIR] = []
     for path, (fc, tree, _src) in sorted(base_py_trees.items()):
@@ -493,11 +566,39 @@ def analyze_repository_delta(
         head_text_by_path=head_config_texts,
     )
 
+    base_test_trees = {
+        p: t for p, (fc, t, _s) in base_py_trees.items() if fc == FileClass.TEST_FILE
+    }
+    head_test_trees = {
+        p: t for p, (fc, t, _s) in head_py_trees.items() if fc == FileClass.TEST_FILE
+    }
+    sut_mod_names = {derive_module_name(p) for p, _t in (*base_sut_trees, *head_sut_trees)}
+    sut_sym_names = (
+        {fn.qualname.split(".")[0] for fn in (*base_sut_functions, *head_sut_functions)}
+        | {fn.qualname.split(".")[-1] for fn in (*base_sut_functions, *head_sut_functions)}
+        | set(base_sut_classes)
+        | set(head_sut_classes)
+    )
+    vg006_shadow_findings = evaluate_vg006_module_shadowing(
+        base_test_trees=base_test_trees,
+        head_test_trees=head_test_trees,
+        changed_paths=changed_paths_set,
+        sut_module_names=sut_mod_names,
+        sut_symbol_names=sut_sym_names,
+    )
+    vg005_stateful_findings = evaluate_vg005_stateful_sequence_playback(
+        base_sut_trees=dict(base_sut_trees),
+        head_sut_trees=dict(head_sut_trees),
+        modified_sut_functions=modified_sut_functions_list,
+    )
+
     findings.extend(vg001_findings)
     findings.extend(vg002_findings)
     findings.extend(vg003_findings)
     findings.extend(vg004_findings)
+    findings.extend(vg005_stateful_findings)
     findings.extend(vg006_findings)
+    findings.extend(vg006_shadow_findings)
     findings.extend(vg007_findings)
     findings.extend(vg008_findings)
     findings.extend(vg009_010_findings)

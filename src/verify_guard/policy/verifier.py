@@ -636,13 +636,16 @@ def parse_policy_toml(toml_text: str) -> ParsedPolicyDocument:
         sev_raw = entry.get("severity", "BLOCK")
         if not isinstance(sev_raw, str) or sev_raw.upper() not in {"BLOCK", "WARN", "INFO"}:
             raise PolicySyntaxError(
-                f"policy.invariants['{rule_id}'].severity must be BLOCK, WARN, or INFO"
+                f"policy.invariants['{rule_id}'].severity must be BLOCK, WARN, or INFO (got {sev_raw!r})"
             )
         severity = Severity(sev_raw.upper())
 
         expr_raw = entry.get("expr")
         if not isinstance(expr_raw, str):
-            raise PolicySyntaxError(f"policy.invariants['{rule_id}'].expr is required and must be a string")
+            hint = " (found 'expression'; did you mean 'expr'?)" if "expression" in entry else ""
+            raise PolicySyntaxError(
+                f"policy.invariants['{rule_id}'].expr is required and must be a string{hint}"
+            )
         expr_ast = parse_policy_expr(expr_raw)
         compiled_invariants.append(
             CompiledInvariantSpec(

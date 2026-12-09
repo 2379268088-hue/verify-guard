@@ -1524,10 +1524,11 @@ def test_r30_bit_exact_determinism_xss_fence_escaping_and_impeccable_zero_warnin
     assert len(wf_cmds) >= 1
     assert all("\n" not in line and "\r" not in line for line in wf_cmds)
 
-    # Impeccable UI detector check (0 anti-patterns) when detector launcher is present
-    impeccable_cli = Path("/Users/zhangzerui/.codex/skills/impeccable/scripts/impeccable")
+    # Impeccable UI detector check (0 anti-patterns) when detector launcher is configured
+    impeccable_env = os.environ.get("VERIFY_GUARD_IMPECCABLE_CLI", "").strip()
+    impeccable_cli = Path(impeccable_env) if impeccable_env else None
     design_md = Path(__file__).resolve().parents[2] / "DESIGN.md"
-    if impeccable_cli.is_file() and design_md.is_file():
+    if impeccable_cli is not None and impeccable_cli.is_file() and design_md.is_file():
         proc = subprocess.run(
             [str(impeccable_cli), "detect", "--json", str(design_md), str(html_out)],
             cwd=str(design_md.parent),

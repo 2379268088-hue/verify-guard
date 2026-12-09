@@ -179,7 +179,7 @@ def load_policy_metadata(
     require_exists: bool = False,
 ) -> dict[str, Any]:
     """Load TOML policy metadata strictly from <base_ref> in PR mode, or WORKTREE locally."""
-    norm_path = git_utils.normalize_repo_rel_path(policy_rel_path)
+    norm_path = git_utils.resolve_repo_rel_path(repo_root, policy_rel_path)
     is_default = norm_path == ".verify-guard.toml" and not require_exists
 
     try:
@@ -315,7 +315,7 @@ def run_verification_pipeline(config: PipelineConfig) -> VerificationReport:
     """Execute Pillars 1-5 deterministically, reconcile waivers, and build VerificationReport."""
     pipeline_t0 = time.perf_counter()
     repo_root = Path(config.repo_root).resolve()
-    norm_policy_path = git_utils.normalize_repo_rel_path(config.policy_rel_path)
+    norm_policy_path = git_utils.resolve_repo_rel_path(repo_root, config.policy_rel_path)
 
     policy_meta = load_policy_metadata(repo_root, config.base_ref, norm_policy_path)
     public_key_ed25519: str | None = policy_meta.get("public_key_ed25519")

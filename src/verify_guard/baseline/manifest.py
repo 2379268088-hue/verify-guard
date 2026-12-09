@@ -1831,9 +1831,21 @@ def _detect_case_pair_drift(
                     head_conjunct_exprs.add(ce)
 
     # 1. Verify locked ExpectationPairs (input -> expected output & polarity).
+    # For backward compatibility with pre-v1.2.0 lockfiles that lacked tuple-unpacking
+    # expectation extraction, fall back to expectations extracted from the trusted
+    # base_ref CaseIR for the same nodeid when the lock entry's expectations list is empty.
+    base_by_nodeid: dict[str, CaseIR] = {bc.nodeid: bc for bc in base_cases}
+    effective_entry_exps: dict[int, list[Mapping[str, Any]]] = {}
     drifted_expectation = False
-    for entry in locked_entries:
-        for base_exp in entry.get("expectations", ()):
+    for entry_idx, entry in enumerate(locked_entries):
+        raw_exps = [e for e in (entry.get("expectations") or ()) if isinstance(e, Mapping)]
+        if not raw_exps:
+            e_nodeid = str(entry.get("nodeid") or "")
+            bc_match = base_by_nodeid.get(e_nodeid)
+            if bc_match is not None and bc_match.expectations:
+                raw_exps = [_expectation_to_lock_dict(e) for e in bc_match.expectations]
+        effective_entry_exps[entry_idx] = raw_exps
+        for base_exp in raw_exps:
             if not isinstance(base_exp, Mapping):
                 continue
             call_k = _expectation_key(base_exp)
@@ -1843,7 +1855,43 @@ def _detect_case_pair_drift(
             base_lit = TypedLiteral.from_dict(base_lit_dict)
             base_pol = int(base_exp.get("polarity", 1))
 
-            candidates = head_exps_by_call.get(call_k, ())
+            candidates = list(head_exps_by_call.get(call_k, ()))
+            # Backward-compatible default-kwarg tolerance for helper/parametrize refactors (D02):
+            # When Base called `fn(30)` (kwargs=[]) and Head called `fn(30, is_vip=False)`
+            # (adding explicit boolean/None/zero default kwargs), allow exact expectation match
+            # if target_func, args_literals, expected_literal, and polarity all match identically.
+            if not candidates and isinstance(base_exp.get("target_func"), str):
+                b_target = str(base_exp.get("target_func"))
+                b_args = base_exp.get("args_literals", [])
+                b_kw_map = {
+                    str(item[0]): item[1]
+                    for item in (base_exp.get("kwargs_literals") or [])
+                    if isinstance(item, (list, tuple)) and len(item) == 2
+                }
+                for _hk, h_list in head_exps_by_call.items():
+                    for h_cand in h_list:
+                        if h_cand.get("target_func") != b_target or h_cand.get("args_literals") != b_args:
+                            continue
+                        h_kw_map = {
+                            str(item[0]): item[1]
+                            for item in (h_cand.get("kwargs_literals") or [])
+                            if isinstance(item, (list, tuple)) and len(item) == 2
+                        }
+                        # All base kwargs must be preserved identically; any extra head kwargs must be
+                        # explicit falsy/default literals (False/None/0/"") introduced by helper forwarding.
+                        if all(h_kw_map.get(k) == v for k, v in b_kw_map.items()):
+                            extra_vals = [v for k, v in h_kw_map.items() if k not in b_kw_map]
+                            if extra_vals and all(
+                                isinstance(v, Mapping)
+                                and (
+                                    (v.get("kind") == "bool" and v.get("canonical_text") == "False")
+                                    or v.get("kind") == "none"
+                                    or (v.get("kind") == "int" and v.get("canonical_text") == "0")
+                                    or (v.get("kind") == "str" and v.get("canonical_text") in {'""', "''"})
+                                )
+                                for v in extra_vals
+                            ):
+                                candidates.append(h_cand)
             exact_match = any(
                 TypedLiteral.from_dict(c["expected_literal"]) == base_lit
                 and int(c.get("polarity", 1)) == base_pol
@@ -1883,8 +1931,8 @@ def _detect_case_pair_drift(
     if base_shas == head_shas and not drifted_expectation:
         return reasons
 
-    for entry in locked_entries:
-        entry_had_exps = bool(entry.get("expectations"))
+    for entry_idx, entry in enumerate(locked_entries):
+        entry_had_exps = bool(effective_entry_exps.get(entry_idx))
         for sig in entry.get("assertion_signatures", ()):
             if not isinstance(sig, Mapping):
                 continue

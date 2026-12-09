@@ -4,6 +4,25 @@ All notable changes to `verify-guard` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-09
+
+### Added
+
+- **Everyday Adoptability & Zero-Day Hardening Regression Suite (`tests/test_v1_2_adoptability.py`)**: Added 12 end-to-end positive and adversarial regression test groups covering static non-empty iterators (`range`, `zip`, `len(CONST) +/- k`, constant slices vs. empty/starred/shadowed iterators), distinct SUT class constructor equality (`Money(1) == Money(1)` vs. `a == a` and `fn(1) == fn(1)`), in-place mutable container provenance, `pytest.raises(...) as excinfo`, cross-module function aliases, N-to-1 `@pytest.mark.parametrize` tuple-unpacking consolidation, module-level SUT shadowing (`VG006`), stateful constant-sequence playback (`VG005`), absolute `--policy` paths, and policy schema typo hints.
+- **Module-Level SUT Shadowing Detector (`VG006`)**: Added `evaluate_vg006_module_shadowing` to detect test files that alias an imported SUT class or function (for example `from mod import Target as _Real`) and rebind the original name to a stub class or function at module scope.
+- **Stateful Constant-Sequence Playback Detector (`VG005`)**: Added `evaluate_vg005_stateful_sequence_playback` to catch stateful classes that introduce pure-constant lookup sequences (`len >= 4`) indexed by an incremented step counter (`self._step += 1`) to replay expected test outputs on early return.
+- **Batched Git Blob Reading (`git_utils.read_git_blobs_batch`)**: Replaced per-file `git show` subprocess calls in `analyze_repository_delta` with a single `git ls-tree -r -z -l` plus `git cat-file --batch` pass, cutting `ast_delta` latency by 14.5x on a 25-test-file repository (`4,354 ms` down to `301 ms`; total gate time `5,542 ms` down to `1,483 ms`).
+
+### Fixed
+
+- **Non-Empty Iterator & Static Slice Proofs (`VG001`)**: Extended `_collection_proven_non_empty` with exact integer arithmetic for unshadowed `range(...)` (including `len(CONST) +/- k`), all-non-empty `zip(...)`, unshadowed module-level constant sequences, exact static slices (for example `DATA[1:]`), and `assert x == <non-empty literal>` evidence, while blocking starred empty containers (`[*[]]`, `{**{}}`), zero-step or empty ranges, and shadowed builtins.
+- **Distinct SUT Class Constructor Provenance (`VG002`)**: Assigned distinct allocation IDs to SUT class constructor calls and pure single-arg wrappers (`hash(x)`, `repr(x)`) so value-object equality tests (`Money(250, Currency.EUR) == Money(250, Currency.EUR)`, `first == dup`, `hash(first) == hash(dup)`) pass without relaxing `a == a`, alias tautologies, or function-call tautologies (`compute(1) == compute(1)`).
+- **In-Place Mutable Container & `excinfo` Provenance (`VG002`)**: Promoted local mutable containers passed into SUT calls (for example `totals = {}; record_revenue(totals, ...); assert totals == ...`) and `with pytest.raises(...) as excinfo:` target variables to `SUT_DERIVED`, while still catching local literal overwrites after the SUT call.
+- **Cross-Module Alias Disambiguation (`VG006`)**: Prevented `SutSymbolIndex.resolve_symbol` from falling back across unrelated modules when a symbol is explicitly imported via `from mod import alias`, expanded unresolved imported callees in `called_sut_symbols`, and prevented bare function calls from matching class methods (`ClassName.method`) in `runtime/supervisor.py`.
+- **Refactor-Safe `@pytest.mark.parametrize` & Helper Consolidation (`VG001`/`VG002`/`VG011`)**: Compared effective assertion evaluations (`atoms * max(1, effective_case_count)`) during N-to-1 parametrize consolidation, extracted tuple-unpacking subscript expectations (`fn(args)[0] == literal`), added backward-compatible default-kwarg matching (`fn(30)` vs. `fn(30, is_vip=False)`) in `baseline/manifest.py`, and supported legacy pre-v1.2.0 lockfiles during N-to-1 consolidation via verified `base_ref` expectations.
+- **CLI `--policy` Absolute Paths & Schema Diagnostics**: Resolved absolute `--policy` paths located inside `--repo` cleanly (`resolve_repo_rel_path`), added `"did you mean 'expr'?"` hints when `expression` is written in `.verify-guard.toml`, and included the offending value in invalid-severity errors.
+- **Portable Test Environment Paths**: Replaced host-specific paths in `tests/redteam/test_30_round_adversarial.py` and `tests/test_types_contract.py` with optional environment variables (`VERIFY_GUARD_IMPECCABLE_CLI`, `VERIFY_GUARD_PY313`) and `shutil.which("python3.13")`.
+
 ## [1.1.0] - 2026-12-09
 
 ### Added

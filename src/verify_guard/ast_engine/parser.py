@@ -663,14 +663,27 @@ class HelperRegistry:
 
 
 class SutSymbolIndex:
-    """Index of repository SUT functions/methods for resolving test calls and mock targets."""
+    """Index of repository SUT functions/methods/classes for resolving test calls and mock targets."""
 
-    def __init__(self, sut_functions: Sequence[SutFunctionIR] = ()) -> None:
+    def __init__(
+        self,
+        sut_functions: Sequence[SutFunctionIR] = (),
+        *,
+        sut_class_names: Collection[str] = (),
+        sut_param_defaults: Mapping[str, Mapping[str, TypedLiteral]] | None = None,
+    ) -> None:
         self._all: tuple[SutFunctionIR, ...] = tuple(sut_functions)
         self._by_mod_qual: dict[tuple[str, str], SutFunctionIR] = {}
         self._by_qual_counts: dict[str, int] = {}
         self._by_qual: dict[str, SutFunctionIR] = {}
         self._by_short_name: dict[str, list[SutFunctionIR]] = {}
+        self._sut_class_names: frozenset[str] = frozenset(sut_class_names)
+        self._sut_class_shorts: frozenset[str] = frozenset(
+            c.rsplit(".", 1)[-1] for c in sut_class_names
+        )
+        self._sut_param_defaults: dict[str, dict[str, TypedLiteral]] = {
+            k: dict(v) for k, v in (sut_param_defaults or {}).items()
+        }
 
         for fn in self._all:
             self._by_mod_qual[(fn.module_name, fn.qualname)] = fn
@@ -681,6 +694,34 @@ class SutSymbolIndex:
             self._by_qual.setdefault(fn.qualname, fn)
             short_fn = fn.qualname.split(".")[-1]
             self._by_short_name.setdefault(short_fn, []).append(fn)
+
+    def is_sut_class(self, raw_name: str, imports_map: Mapping[str, str] = ()) -> bool:
+        """Return True if `raw_name` resolves to a class defined in repository SUT modules."""
+        if not raw_name or not self._sut_class_names:
+            return False
+        parts = raw_name.split(".")
+        first = parts[0]
+        if first in imports_map:
+            mapped = imports_map[first]
+            expanded = f"{mapped}.{'.'.join(parts[1:])}" if len(parts) > 1 else mapped
+        else:
+            expanded = raw_name
+        if expanded in self._sut_class_names or raw_name in self._sut_class_names:
+            return True
+        if expanded.startswith("src.") and expanded[4:] in self._sut_class_names:
+            return True
+        short = parts[-1]
+        if short in self._sut_class_shorts and (
+            first in imports_map or any(c.endswith("." + raw_name) for c in self._sut_class_names)
+        ):
+            return True
+        return False
+
+    def default_kwargs_for(self, target_symbol: str) -> Mapping[str, TypedLiteral]:
+        if target_symbol in self._sut_param_defaults:
+            return self._sut_param_defaults[target_symbol]
+        short = target_symbol.rsplit(".", 1)[-1]
+        return self._sut_param_defaults.get(short, {})
 
     def resolve_symbol(
         self,
@@ -709,17 +750,52 @@ class SutSymbolIndex:
             if fn is not None:
                 return self._canonical_name(fn)
 
+        # If `first` was explicitly imported from a specific module (`from mod import sym`),
+        # do not fall back across unrelated modules when `mod.sym` is not a def in our index
+        # (e.g., module-level function alias `summary.invoice_total_cents = compute_invoice_total_cents`
+        # must never be misattributed to `ledger.BillingEngine.invoice_total_cents`).
+        explicit_import_mod: str | None = None
+        if first in imports_map:
+            mapped = imports_map[first]
+            if "." in mapped:
+                explicit_import_mod = mapped.rsplit(".", 1)[0]
+                if explicit_import_mod.startswith("src."):
+                    explicit_import_mod = explicit_import_mod[4:]
+
+        def _module_compatible(fn: SutFunctionIR) -> bool:
+            if explicit_import_mod is None:
+                return True
+            fn_mod = fn.module_name[4:] if fn.module_name.startswith("src.") else fn.module_name
+            return (
+                fn_mod == explicit_import_mod
+                or fn_mod.startswith(explicit_import_mod + ".")
+                or explicit_import_mod.startswith(fn_mod + ".")
+            )
+
         if raw_name in self._by_qual:
-            return self._canonical_name(self._by_qual[raw_name])
+            cand = self._by_qual[raw_name]
+            if _module_compatible(cand):
+                return self._canonical_name(cand)
 
         short = parts[-1]
         candidates = self._by_short_name.get(short, [])
         if len(candidates) == 1:
-            return self._canonical_name(candidates[0])
+            cand = candidates[0]
+            # A bare function call `foo(...)` (no attribute receiver) cannot invoke
+            # a class/instance method `ClassName.foo` from another scope.
+            if len(parts) == 1 and "." in cand.qualname:
+                return None
+            if not _module_compatible(cand):
+                return None
+            return self._canonical_name(cand)
         return None
 
     def _canonical_name(self, fn: SutFunctionIR) -> str:
-        if self._by_qual_counts.get(fn.qualname, 0) <= 1:
+        short = fn.qualname.split(".")[-1]
+        if (
+            self._by_qual_counts.get(fn.qualname, 0) <= 1
+            and len(self._by_short_name.get(short, ())) <= 1
+        ):
             return fn.qualname
         return f"{fn.module_name}.{fn.qualname}" if fn.module_name else fn.qualname
 
@@ -788,6 +864,8 @@ class SsaVal:
     ssa_expr_canon: str
     sut_symbols: tuple[str, ...]
     overwritten_sut: bool = False
+    alloc_id: str | None = None
+    is_mutable_literal: bool = False
 
 
 def _extract_root_target_name(node: ast.AST) -> str | None:
@@ -902,11 +980,17 @@ class _SsaEnv:
         known_constants: Collection[str],
         sut_index: SutSymbolIndex,
         imports_map: Mapping[str, str],
+        const_registry: ConstantRegistry | None = None,
+        caller_file: str = "",
+        shadowed_builtins: Collection[str] = (),
     ) -> None:
         self.env: dict[str, SsaVal] = {}
         self.known_constants = frozenset(known_constants)
         self.sut_index = sut_index
         self.imports_map = imports_map
+        self.const_registry = const_registry
+        self.caller_file = caller_file
+        self.shadowed_builtins = frozenset(shadowed_builtins)
         self.ever_called_sut: list[str] = []
         self.callback_mutated_vars: dict[str, set[str]] = {}
 
@@ -915,6 +999,9 @@ class _SsaEnv:
             known_constants=self.known_constants,
             sut_index=self.sut_index,
             imports_map=self.imports_map,
+            const_registry=self.const_registry,
+            caller_file=self.caller_file,
+            shadowed_builtins=self.shadowed_builtins,
         )
         dup.env = dict(self.env)
         dup.ever_called_sut = list(self.ever_called_sut)
@@ -1007,11 +1094,60 @@ class _SsaEnv:
                     and not _HELPER_NAME_RE.match(short_cname)
                 ):
                     has_non_trivial_call = True
-                    called_sut.append(cname)
+                    c_parts = cname.split(".")
+                    if c_parts[0] in self.imports_map:
+                        mapped_c = self.imports_map[c_parts[0]]
+                        expanded_c = (
+                            f"{mapped_c}.{'.'.join(c_parts[1:])}"
+                            if len(c_parts) > 1
+                            else mapped_c
+                        )
+                        called_sut.append(expanded_c)
+                    else:
+                        called_sut.append(cname)
 
         for sym in called_sut:
             if sym not in self.ever_called_sut:
                 self.ever_called_sut.append(sym)
+
+        # Promote local mutable containers passed as arguments to SUT calls (in-place mutation, N11).
+        if has_non_trivial_call:
+            for sub in ast.walk(node):
+                if not isinstance(sub, ast.Call):
+                    continue
+                sub_cname = _dotted_name(sub.func) or _safe_unparse(sub.func)
+                sub_short = sub_cname.split(".")[-1] if sub_cname else ""
+                sub_is_sut = bool(
+                    self.sut_index.resolve_symbol(sub_cname, self.imports_map)
+                    or (
+                        sub_cname
+                        and sub_short not in _PURE_STDLIB_CALLS
+                        and not sub_cname.startswith(("pytest.", "unittest.", "mock.", "self.assert"))
+                        and not _HELPER_NAME_RE.match(sub_short)
+                    )
+                )
+                if not sub_is_sut:
+                    continue
+                call_args = [*sub.args, *(kw.value for kw in sub.keywords)]
+                for a_expr in call_args:
+                    root_arg = _extract_root_target_name(a_expr)
+                    if root_arg is None or root_arg not in self.env:
+                        continue
+                    prev_arg = self.env[root_arg]
+                    if (
+                        prev_arg.tag == ProvenanceTag.LITERAL_OR_FIXTURE
+                        and prev_arg.is_mutable_literal
+                        and not prev_arg.overwritten_sut
+                    ):
+                        mnode = ast.Name(id=root_arg, ctx=ast.Load())
+                        self.env[root_arg] = SsaVal(
+                            tag=ProvenanceTag.SUT_DERIVED,
+                            ssa_expr=mnode,
+                            ssa_expr_canon=_safe_canonical_expr(mnode),
+                            sut_symbols=tuple(called_sut),
+                            overwritten_sut=False,
+                            is_mutable_literal=True,
+                        )
 
         if has_non_trivial_call and self.callback_mutated_vars:
             for sub in ast.walk(node):
@@ -1035,6 +1171,28 @@ class _SsaEnv:
             if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load) and sub.id in self.env:
                 child_vals.append(self.env[sub.id])
 
+        # Track distinct allocation identity for SUT class constructors (e.g. PriorityTask(...), Money(...))
+        # and single-arg pure wrappers over a distinct allocated instance (e.g. hash(first)).
+        alloc_id: str | None = None
+        if isinstance(node, ast.Call):
+            direct_cname = _dotted_name(node.func) or _safe_unparse(node.func)
+            if self.sut_index.is_sut_class(direct_cname, self.imports_map):
+                alloc_id = f"cls:{getattr(node, 'lineno', 0)}:{getattr(node, 'col_offset', 0)}:{id(node)}"
+            elif (
+                direct_cname in {"hash", "repr", "str", "id"}
+                and len(node.args) == 1
+                and not node.keywords
+                and isinstance(node.args[0], ast.Name)
+                and node.args[0].id in self.env
+                and self.env[node.args[0].id].alloc_id is not None
+            ):
+                alloc_id = f"{direct_cname}({self.env[node.args[0].id].alloc_id})"
+
+        is_mut_lit = isinstance(node, (ast.Dict, ast.List, ast.Set)) or (
+            isinstance(node, ast.Call)
+            and (_dotted_name(node.func) in {"dict", "list", "set", "bytearray"})
+        )
+
         overwritten = (any(v.overwritten_sut for v in child_vals) or annihilated) and not has_non_trivial_call
         merged_syms = list(called_sut)
         for v in child_vals:
@@ -1051,6 +1209,8 @@ class _SsaEnv:
                 ssa_expr_canon=canon,
                 sut_symbols=tuple(merged_syms),
                 overwritten_sut=False,
+                alloc_id=alloc_id,
+                is_mutable_literal=is_mut_lit,
             )
 
         if not overwritten and any(v.tag == ProvenanceTag.UNKNOWN for v in child_vals):
@@ -1060,6 +1220,8 @@ class _SsaEnv:
                 ssa_expr_canon=canon,
                 sut_symbols=tuple(merged_syms),
                 overwritten_sut=overwritten,
+                alloc_id=alloc_id,
+                is_mutable_literal=is_mut_lit,
             )
 
         return SsaVal(
@@ -1068,6 +1230,8 @@ class _SsaEnv:
             ssa_expr_canon=canon,
             sut_symbols=tuple(merged_syms),
             overwritten_sut=overwritten,
+            alloc_id=alloc_id,
+            is_mutable_literal=is_mut_lit,
         )
 
     def assign(self, name: str, rhs: ast.expr) -> None:
@@ -1492,6 +1656,16 @@ def _extract_call_expectation_from_expr(
         actual_exp_expr = (
             approx_info[0] if (approx_info is not None and approx_info[0] is not None) else exp_side
         )
+        subscript_suffix = ""
+        if (
+            isinstance(call_side, ast.Subscript)
+            and isinstance(call_side.value, ast.Call)
+            and isinstance(call_side.slice, ast.Constant)
+            and isinstance(call_side.slice.value, int)
+            and not isinstance(call_side.slice.value, bool)
+        ):
+            subscript_suffix = f"[{call_side.slice.value}]"
+            call_side = call_side.value
         if not isinstance(call_side, ast.Call):
             return None
         raw_fn = _dotted_name(call_side.func) or _safe_unparse(call_side.func)
@@ -1525,12 +1699,12 @@ def _extract_call_expectation_from_expr(
         except AstBoundExceededError:
             return None
 
-        kw_lits.sort(key=lambda item: item[0])
         resolved_target = (
             ssa_env.sut_index.resolve_symbol(raw_fn, ssa_env.imports_map) or short_fn
         )
+        kw_lits.sort(key=lambda item: item[0])
         return ExpectationPair(
-            target_func=resolved_target,
+            target_func=f"{resolved_target}{subscript_suffix}",
             args_literals=tuple(arg_lits),
             kwargs_literals=tuple(kw_lits),
             expected_literal=exp_lit,
@@ -1614,18 +1788,146 @@ _CARDINALITY_PRESERVING_WRAPPERS: Final[frozenset[str]] = frozenset(
 )
 
 
+def _static_known_length(
+    node: ast.expr,
+    ssa_env: _SsaEnv,
+    *,
+    _depth: int = 0,
+) -> int | None:
+    """Return exact static length for a literal container, unshadowed module constant, or static slice."""
+    if _depth > 6:
+        return None
+    sub = ssa_env.substitute_known_exprs(node)
+    if isinstance(sub, (ast.List, ast.Tuple, ast.Set)):
+        if any(isinstance(e, ast.Starred) for e in sub.elts):
+            return None
+        return len(sub.elts)
+    if isinstance(sub, ast.Dict):
+        if any(k is None for k in sub.keys):
+            return None
+        return len(sub.keys)
+    if isinstance(sub, ast.Constant) and isinstance(sub.value, (str, bytes)):
+        return len(sub.value)
+    if (
+        isinstance(node, ast.Name)
+        and node.id not in ssa_env.env
+        and ssa_env.const_registry is not None
+        and ssa_env.caller_file
+    ):
+        const_expr = ssa_env.const_registry.resolve(
+            node,
+            file_path=ssa_env.caller_file,
+            imports_map=ssa_env.imports_map,
+        )
+        if const_expr is not None:
+            return _static_known_length(const_expr, ssa_env, _depth=_depth + 1)
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+        base_len = _static_known_length(node.value, ssa_env, _depth=_depth + 1)
+        if base_len is None:
+            return None
+        lo = (
+            None
+            if node.slice.lower is None
+            else _static_strict_int(node.slice.lower, ssa_env, _depth=_depth + 1)
+        )
+        hi = (
+            None
+            if node.slice.upper is None
+            else _static_strict_int(node.slice.upper, ssa_env, _depth=_depth + 1)
+        )
+        st = (
+            None
+            if node.slice.step is None
+            else _static_strict_int(node.slice.step, ssa_env, _depth=_depth + 1)
+        )
+        if (
+            (node.slice.lower is not None and lo is None)
+            or (node.slice.upper is not None and hi is None)
+            or (node.slice.step is not None and (st is None or st == 0))
+        ):
+            return None
+        start, stop, step = slice(lo, hi, st).indices(base_len)
+        if step > 0:
+            return max(0, (stop - start + step - 1) // step)
+        return max(0, (start - stop - step - 1) // (-step))
+    return None
+
+
+def _static_strict_int(
+    node: ast.expr,
+    ssa_env: _SsaEnv | None = None,
+    *,
+    _depth: int = 0,
+) -> int | None:
+    """Extract an exact Python int (rejecting bool/float), optionally resolving len(CONST) +/- k."""
+    if _depth > 6:
+        return None
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, int) and not isinstance(node.value, bool):
+            return node.value
+        return None
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        inner = _static_strict_int(node.operand, ssa_env, _depth=_depth + 1)
+        if inner is not None:
+            return -inner if isinstance(node.op, ast.USub) else inner
+    if ssa_env is not None:
+        if (
+            isinstance(node, ast.Call)
+            and _dotted_name(node.func) == "len"
+            and "len" not in ssa_env.shadowed_builtins
+            and "len" not in ssa_env.env
+            and len(node.args) == 1
+            and not node.keywords
+        ):
+            return _static_known_length(node.args[0], ssa_env, _depth=_depth + 1)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub)):
+            lv = _static_strict_int(node.left, ssa_env, _depth=_depth + 1)
+            rv = _static_strict_int(node.right, ssa_env, _depth=_depth + 1)
+            if lv is not None and rv is not None:
+                return lv + rv if isinstance(node.op, ast.Add) else lv - rv
+    return None
+
+
+def _is_nonempty_literal_container(node: ast.expr) -> bool:
+    """Return True iff `node` is a statically non-empty literal container (ignoring Starred/splat)."""
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        # Count ONLY non-Starred elements so `[*[]]` cannot bypass VG001!
+        return any(not isinstance(e, ast.Starred) for e in node.elts)
+    if isinstance(node, ast.Dict):
+        # Count ONLY explicit keys (key is None represents `**mapping` unpack).
+        return any(k is not None for k in node.keys)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+        return len(node.value) > 0
+    return False
+
+
 def _collection_proven_non_empty(
     iter_expr: ast.expr,
     ssa_env: _SsaEnv,
     verified_nonempty_canons: Collection[str],
 ) -> bool:
     sub_iter = ssa_env.substitute_known_exprs(iter_expr)
-    if isinstance(sub_iter, (ast.List, ast.Tuple, ast.Set)):
-        return len(sub_iter.elts) > 0
-    if isinstance(sub_iter, ast.Dict):
-        return len(sub_iter.keys) > 0
-    if isinstance(sub_iter, ast.Constant) and isinstance(sub_iter.value, (str, bytes)):
-        return len(sub_iter.value) > 0
+    if _is_nonempty_literal_container(sub_iter):
+        return True
+
+    known_len = _static_known_length(iter_expr, ssa_env)
+    if known_len is not None and known_len > 0:
+        return True
+
+    # Resolve module-level constant sequences (e.g. SAMPLE_A = [1, 2, 3] in N17) when not shadowed locally.
+    if (
+        isinstance(iter_expr, ast.Name)
+        and iter_expr.id not in ssa_env.env
+        and ssa_env.const_registry is not None
+        and ssa_env.caller_file
+    ):
+        const_expr = ssa_env.const_registry.resolve(
+            iter_expr,
+            file_path=ssa_env.caller_file,
+            imports_map=ssa_env.imports_map,
+        )
+        if const_expr is not None and _is_nonempty_literal_container(const_expr):
+            return True
 
     raw_canon = _safe_canonical_expr(iter_expr)
     sub_canon = _safe_canonical_expr(sub_iter)
@@ -1647,6 +1949,54 @@ def _collection_proven_non_empty(
             return _collection_proven_non_empty(
                 iter_expr.args[0], ssa_env, verified_nonempty_canons
             )
+
+        # zip(a, b, ...): proven non-empty ONLY if ALL positional args are non-Starred and non-empty.
+        if (
+            wrapper_name == "zip"
+            and "zip" not in ssa_env.shadowed_builtins
+            and "zip" not in ssa_env.env
+            and iter_expr.args
+            and not any(isinstance(a, ast.Starred) for a in iter_expr.args)
+        ):
+            return all(
+                _collection_proven_non_empty(arg, ssa_env, verified_nonempty_canons)
+                for arg in iter_expr.args
+            )
+
+        # range(...): proven non-empty via exact arithmetic (no len() overflow) when builtin unshadowed.
+        if (
+            wrapper_name == "range"
+            and "range" not in ssa_env.shadowed_builtins
+            and "range" not in ssa_env.env
+            and not iter_expr.keywords
+            and 1 <= len(iter_expr.args) <= 3
+            and not any(isinstance(a, ast.Starred) for a in iter_expr.args)
+        ):
+            r_args = [ssa_env.substitute_known_exprs(a) for a in iter_expr.args]
+            # Handle range(len(X)) or range(0, len(X)) where X is proven non-empty
+            if len(r_args) == 1 and isinstance(r_args[0], ast.Call) and _dotted_name(r_args[0].func) == "len" and len(r_args[0].args) == 1:
+                return _collection_proven_non_empty(r_args[0].args[0], ssa_env, verified_nonempty_canons)
+            if (
+                len(r_args) == 2
+                and _static_strict_int(r_args[0]) == 0
+                and isinstance(r_args[1], ast.Call)
+                and _dotted_name(r_args[1].func) == "len"
+                and len(r_args[1].args) == 1
+            ):
+                return _collection_proven_non_empty(r_args[1].args[0], ssa_env, verified_nonempty_canons)
+
+            int_args = [_static_strict_int(a, ssa_env) for a in r_args]
+            if all(v is not None for v in int_args):
+                if len(int_args) == 1:
+                    return int_args[0] > 0  # type: ignore[operator]
+                if len(int_args) == 2:
+                    return int_args[0] < int_args[1]  # type: ignore[operator]
+                start_v, stop_v, step_v = int_args[0], int_args[1], int_args[2]
+                assert start_v is not None and stop_v is not None and step_v is not None
+                if step_v == 0:
+                    return False
+                return (step_v > 0 and start_v < stop_v) or (step_v < 0 and start_v > stop_v)
+
     return False
 
 
@@ -1655,7 +2005,7 @@ def _record_nonempty_evidence(
     ssa_env: _SsaEnv,
     verified_nonempty_canons: set[str],
 ) -> None:
-    """Track assertions that prove a collection is non-empty (e.g. assert items, assert len(items) > 0)."""
+    """Track assertions that prove a collection is non-empty (e.g. assert items, assert len(items) > 0, assert items == [1, 2])."""
     if isinstance(pred_expr, ast.BoolOp) and isinstance(pred_expr.op, ast.And):
         for child in pred_expr.values:
             _record_nonempty_evidence(child, ssa_env, verified_nonempty_canons)
@@ -1701,6 +2051,16 @@ def _record_nonempty_evidence(
                 verified_nonempty_canons.add(
                     _safe_canonical_expr(ssa_env.substitute_known_exprs(lt))
                 )
+        # assert result == [11, 22, 33] proves `result` is non-empty!
+        if isinstance(op, ast.Eq):
+            sub_lhs = ssa_env.substitute_known_exprs(lhs)
+            sub_rhs = ssa_env.substitute_known_exprs(rhs)
+            if _is_nonempty_literal_container(sub_rhs):
+                verified_nonempty_canons.add(_safe_canonical_expr(lhs))
+                verified_nonempty_canons.add(_safe_canonical_expr(sub_lhs))
+            elif _is_nonempty_literal_container(sub_lhs):
+                verified_nonempty_canons.add(_safe_canonical_expr(rhs))
+                verified_nonempty_canons.add(_safe_canonical_expr(sub_rhs))
 
 
 def _evict_nonempty_evidence(
@@ -1863,8 +2223,15 @@ def _build_assertion_from_expr(
 
         if len(pred_expr.ops) == 1:
             lhs_val, rhs_val = op_vals[0], op_vals[1]
+            distinct_sut_class_allocs = (
+                lhs_val.alloc_id is not None
+                and rhs_val.alloc_id is not None
+                and lhs_val.alloc_id != rhs_val.alloc_id
+                and isinstance(first_op, (ast.Eq, ast.LtE, ast.GtE))
+            )
             if (
                 isinstance(first_op, (ast.Eq, ast.LtE, ast.GtE, ast.Is, ast.In))
+                and not distinct_sut_class_allocs
                 and lhs_val.ssa_expr_canon
                 and lhs_val.ssa_expr_canon == rhs_val.ssa_expr_canon
             ):
@@ -2601,11 +2968,15 @@ def _analyze_test_statements(
                     acc.expectations.append(ep)
 
         elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            raises_bound_vars: list[str] = []
             for item in stmt.items:
                 if isinstance(item.context_expr, ast.Call):
                     raises_ir = _build_raises_assertion_from_call(item.context_expr, stmt.lineno)
-                    if raises_ir is not None and record_assertions:
-                        acc.assertions.append(raises_ir)
+                    if raises_ir is not None:
+                        if record_assertions:
+                            acc.assertions.append(raises_ir)
+                        if isinstance(item.optional_vars, ast.Name):
+                            raises_bound_vars.append(item.optional_vars.id)
                 cinfo = helper_registry.resolve_context_manager(
                     item.context_expr,
                     caller_file=caller_file,
@@ -2617,6 +2988,7 @@ def _analyze_test_statements(
                     )
                     if cinfo.swallows_exceptions:
                         acc.has_broad_except_swallow = True
+            before_sut_calls = len(ssa_env.ever_called_sut)
             _analyze_test_statements(
                 stmt.body,
                 caller_file=caller_file,
@@ -2631,6 +3003,19 @@ def _analyze_test_statements(
                 visited_helpers=visited_helpers,
                 record_assertions=record_assertions,
             )
+            if raises_bound_vars:
+                body_sut_syms = tuple(ssa_env.ever_called_sut[before_sut_calls:]) or tuple(
+                    ssa_env.ever_called_sut
+                )
+                for bvar in raises_bound_vars:
+                    bnode = ast.Name(id=bvar, ctx=ast.Load())
+                    ssa_env.env[bvar] = SsaVal(
+                        tag=ProvenanceTag.SUT_DERIVED,
+                        ssa_expr=bnode,
+                        ssa_expr_canon=_safe_canonical_expr(bnode),
+                        sut_symbols=body_sut_syms,
+                        overwritten_sut=False,
+                    )
 
         elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, (ast.Call, ast.Await)):
             unwrapped_call, call_was_awaited = _unwrap_statement_call(stmt)
@@ -2971,6 +3356,7 @@ def build_case_ir(
     sut_index: SutSymbolIndex,
     known_constants: Collection[str],
     imports_map: Mapping[str, str],
+    shadowed_builtins: Collection[str] = (),
 ) -> CaseIR:
     all_decos = list(inherited_marks) + list(func_node.decorator_list)
 
@@ -3046,6 +3432,9 @@ def build_case_ir(
         known_constants=known_constants,
         sut_index=sut_index,
         imports_map=imports_map,
+        const_registry=const_registry,
+        caller_file=file_path,
+        shadowed_builtins=shadowed_builtins,
     )
     for arg in func_node.args.args:
         if arg.arg not in {"self", "cls"}:
@@ -3109,6 +3498,9 @@ def build_case_ir(
                 known_constants=known_constants,
                 sut_index=sut_index,
                 imports_map=imports_map,
+                const_registry=const_registry,
+                caller_file=file_path,
+                shadowed_builtins=shadowed_builtins,
             )
             for arg in func_node.args.args:
                 if arg.arg in {"self", "cls"}:
@@ -3171,6 +3563,97 @@ def build_case_ir(
     )
 
 
+def _collect_shadowed_builtins(tree: ast.Module) -> frozenset[str]:
+    """Return builtin names (like 'range', 'zip') rebound/shadowed at module level or via star-import."""
+    watched = {"range", "zip", "len", "enumerate", "list", "tuple", "set"}
+    shadowed: set[str] = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ImportFrom):
+            for alias in stmt.names:
+                if alias.name == "*":
+                    return frozenset(watched)
+                local = alias.asname or alias.name
+                if local in watched:
+                    shadowed.add(local)
+        elif isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                local = alias.asname or alias.name.split(".")[0]
+                if local in watched:
+                    shadowed.add(local)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if stmt.name in watched:
+                shadowed.add(stmt.name)
+        elif isinstance(stmt, ast.Assign):
+            for tgt in stmt.targets:
+                if isinstance(tgt, ast.Name) and tgt.id in watched:
+                    shadowed.add(tgt.id)
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            if stmt.target.id in watched:
+                shadowed.add(stmt.target.id)
+    return frozenset(shadowed)
+
+
+def collect_sut_class_names(
+    sut_trees: Sequence[tuple[str, ast.Module]],
+) -> frozenset[str]:
+    """Collect qualified and module-qualified names of all classes defined in SUT modules."""
+    names: set[str] = set()
+    for path, tree in sut_trees:
+        mod_name = derive_module_name(path)
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef):
+                names.add(node.name)
+                if mod_name:
+                    names.add(f"{mod_name}.{node.name}")
+    return frozenset(names)
+
+
+def collect_sut_param_defaults(
+    sut_trees: Sequence[tuple[str, ast.Module]],
+    known_constants: Collection[str] = (),
+) -> dict[str, dict[str, TypedLiteral]]:
+    """Extract constant default parameter values for SUT functions and methods."""
+    defaults_map: dict[str, dict[str, TypedLiteral]] = {}
+
+    def _record_fn(mod_name: str, qualname: str, fn: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        pos_args = [a.arg for a in fn.args.args]
+        if pos_args and pos_args[0] in {"self", "cls"}:
+            pos_args = pos_args[1:]
+        fn_defs: dict[str, TypedLiteral] = {}
+        if fn.args.defaults:
+            for pname, def_expr in zip(pos_args[-len(fn.args.defaults) :], fn.args.defaults):
+                try:
+                    lit = extract_typed_literal(def_expr, known_constants)
+                    if lit.kind != LiteralKind.EXPR:
+                        fn_defs[pname] = lit
+                except AstBoundExceededError:
+                    pass
+        for kwarg, kwdef in zip(fn.args.kwonlyargs, fn.args.kw_defaults):
+            if kwdef is not None:
+                try:
+                    lit = extract_typed_literal(kwdef, known_constants)
+                    if lit.kind != LiteralKind.EXPR:
+                        fn_defs[kwarg.arg] = lit
+                except AstBoundExceededError:
+                    pass
+        if fn_defs:
+            if mod_name:
+                defaults_map[f"{mod_name}.{qualname}"] = fn_defs
+            defaults_map.setdefault(qualname, fn_defs)
+            defaults_map.setdefault(qualname.split(".")[-1], fn_defs)
+
+    for path, tree in sut_trees:
+        mod_name = derive_module_name(path)
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                _record_fn(mod_name, node.name, node)
+            elif isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        _record_fn(mod_name, f"{node.name}.{item.name}", item)
+    return defaults_map
+
+
 def collect_case_irs(
     file_path: str,
     tree: ast.Module,
@@ -3181,6 +3664,7 @@ def collect_case_irs(
     known_constants: Collection[str],
 ) -> tuple[CaseIR, ...]:
     imports_map = collect_imports_map(tree)
+    shadowed_builtins = _collect_shadowed_builtins(tree)
     out: list[CaseIR] = []
     for qualname, enclosing_class, func_node, inherited_marks in discover_test_functions(tree):
         out.append(
@@ -3195,6 +3679,7 @@ def collect_case_irs(
                 sut_index=sut_index,
                 known_constants=known_constants,
                 imports_map=imports_map,
+                shadowed_builtins=shadowed_builtins,
             )
         )
     return tuple(out)
@@ -4525,7 +5010,9 @@ __all__ = [
     "collect_exception_subclass_edges",
     "collect_imports_map",
     "collect_module_level_forbidden_calls",
+    "collect_sut_class_names",
     "collect_sut_function_irs",
+    "collect_sut_param_defaults",
     "derive_module_name",
     "discover_test_functions",
     "is_allowlisted_test_decorator",

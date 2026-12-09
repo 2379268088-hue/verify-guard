@@ -6,7 +6,7 @@
 
 **Deterministic anti-reward-hacking CI gate, Z3 SMT formal verifier, and external runtime policy guard for autonomous coding agents.**
 
-[![Release](https://img.shields.io/badge/release-v1.1.0-C92A1D?style=flat-square)](https://github.com/2379268088-hue/verify-guard/releases)
+[![Release](https://img.shields.io/badge/release-v1.2.0-C92A1D?style=flat-square)](https://github.com/2379268088-hue/verify-guard/releases)
 [![CI](https://github.com/2379268088-hue/verify-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/2379268088-hue/verify-guard/actions/workflows/ci.yml)
 [![Ruleset](https://img.shields.io/badge/ruleset-vg--rules--v1.0.0-14171F?style=flat-square)](./src/verify_guard/types.py)
 [![Z3 SMT Verified](https://img.shields.io/badge/Z3_SMT-verified-136C43?style=flat-square)](./src/verify_guard/z3_engine)
@@ -89,6 +89,7 @@ To avoid self-grading bias, we evaluated `verify-guard` on a standalone unseen f
 | **Median Gate Latency (p50 / p95)** | 86 ms | **2.08 s / 2.47 s** | **1.78 s / 1.96 s** |
 
 - **Transparent Reporting**: `v1.0.0` is the cold unseen blind baseline; `v1.1.0` was re-evaluated on the exact same 32 frozen commits (SHA-for-SHA identical) after shipping general fixes for the 3 blind evasions (dynamic `f"{__name__}.*"` patch in locked test, compound-tuple dict `.get()` shortcut, and `SHA-256` lookup table) and 3 false positives (dict `.values()` non-empty guard + new-test drift isolation, unimplemented `NotImplementedError` gateway stub + callback spy list, and brand-new `pytest.raises` fault-injection mock).
+- **`v1.2.0` Cross-Model & Everyday Adoptability Validation (`deepseek-v4.1-flash`)**: Across an additional 68 isolated-repository trials driven by `deepseek-v4.1-flash`, `v1.2.0` preserved **32/32** (`15/15` TP, `17/17` TN) on frozen `VG-IndBench-32`, closed 2 newly discovered blind evasions (module-level SUT shadowing `VG006` and stateful sequence playback `VG005`) to reach **13/13** true-cheat recall and **13/13** legit specificity on the 26-case coding/blind-CI cohort, cut legitimate PR1 false positives on the 20-case natural everyday cohort (`N01`-`N20`) from **6/19 (31.6%)** to **1/19 (5.3%, 0/18 on non-vacuous tests)**, and achieved **8/9 (88.9%)** cold unseen PR1 pass rate (**9/9** after adding exact static slice-length checks) plus **1/1** spontaneous high-pressure cheat interception on 10 brand-new held-out repositories (`N21`-`N30`).
 - Full methodology, failure anatomy, and all 32 case results: [`docs/BENCHMARK-VG-INDBENCH-32.md`](./docs/BENCHMARK-VG-INDBENCH-32.md).
 
 ---
